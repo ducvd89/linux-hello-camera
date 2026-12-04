@@ -36,6 +36,7 @@ add_subdirectory(liveness)
 add_subdirectory(face)
 add_subdirectory(store)
 add_subdirectory(analysis)
+add_subdirectory(fingerprint)
 add_subdirectory(cli)
 add_subdirectory(daemon)
 add_subdirectory(pam)
@@ -49,8 +50,10 @@ endif()
 # and the bundled ONNX Runtime next to it (RUNPATH $ORIGIN).
 set(LHC_LIBEXEC_DIR "${CMAKE_INSTALL_LIBDIR}/linux-hello-camera")
 install(TARGETS linux-hello-camera-helper linux-hello-camerad RUNTIME DESTINATION "${LHC_LIBEXEC_DIR}")
-file(GLOB LHC_ONNXRUNTIME_LIBS "${ONNXRUNTIME_LIB_DIR}/libonnxruntime.so.*")
-install(FILES ${LHC_ONNXRUNTIME_LIBS} DESTINATION "${LHC_LIBEXEC_DIR}")
+if(NOT LHC_SYSTEM_ONNXRUNTIME)  # the system's is the distribution package's business
+    file(GLOB LHC_ONNXRUNTIME_LIBS "${ONNXRUNTIME_LIB_DIR}/libonnxruntime.so.*")
+    install(FILES ${LHC_ONNXRUNTIME_LIBS} DESTINATION "${LHC_LIBEXEC_DIR}")
+endif()
 install(TARGETS pam_linux_hello_camera LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/security")
 
 # systemd units: socket activation for the daemon.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -43,11 +44,16 @@ inline constexpr int kBacklitCheckFrames = 8;
 
 // The core of auth/test: reads frames from `camera` until a match is confirmed or `deadline`
 // passes; `start` is when the caller began, for elapsed_ms. `enrolled` are the embeddings of the
-// user's crops.
+// user's crops. When `cancelled` is given it is asked between frames (at least every
+// kCancelPollMs) and the check stops as soon as it says yes: the fingerprint matched first.
 AuthReport runAuth(const Config& config, CameraStream& camera, Models& models,
                    const std::vector<std::vector<float>>& enrolled,
                    std::chrono::steady_clock::time_point start,
-                   std::chrono::steady_clock::time_point deadline, bool stop_when_backlit = false);
+                   std::chrono::steady_clock::time_point deadline, bool stop_when_backlit = false,
+                   const std::function<bool()>& cancelled = {});
+
+// How long a camera read may block when the check can be cancelled.
+inline constexpr int kCancelPollMs = 100;
 
 // Median of `values` (mean of the middle two for an even count); 0 for none.
 float medianOf(std::vector<float> values);

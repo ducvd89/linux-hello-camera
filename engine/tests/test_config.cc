@@ -32,6 +32,7 @@ void testDefaults() {
   CHECK_NEAR(c.ai_antispoof.threshold, 0.8, 1e-6);
   CHECK(c.confirm.enabled);
   CHECK((c.confirm.services == std::vector<std::string>{"sudo", "polkit-1"}));
+  CHECK(!c.fingerprint.enabled && c.fingerprint.timeout_ms == 8000);
 }
 
 void testOverridesAndUnknownKeys() {
@@ -51,6 +52,9 @@ ir_liveness:
   min_face_gain: 31.5
 confirm:
   services: [sudo]
+fingerprint:
+  enabled: true
+  timeout_ms: 12000
 unknown_section:
   a: [1, 2, 3]
 )");
@@ -66,6 +70,7 @@ unknown_section:
   CHECK_NEAR(c.ir_liveness.min_gain_ratio, 1.8, 1e-6);
   CHECK((c.confirm.services == std::vector<std::string>{"sudo"}));
   CHECK(c.confirm.enabled);
+  CHECK(c.fingerprint.enabled && c.fingerprint.timeout_ms == 12000);
 }
 
 void testBadValues() {
@@ -82,6 +87,8 @@ void testBadValues() {
   CHECK(d.timeout_ms == 500);
   CHECK(d.recognition.frames_needed == 1);
   CHECK(d.ir_liveness.min_pairs == 3);
+  CHECK(parseConfig("fingerprint:\n  timeout_ms: 5\n").fingerprint.timeout_ms == 1000);
+  CHECK(parseConfig("fingerprint:\n  timeout_ms: 999999\n").fingerprint.timeout_ms == 60000);
 
   // A root that is not a map is just defaults; text that is not YAML at all throws.
   CHECK(parseConfig("- a\n- b\n").timeout_ms == 4000);

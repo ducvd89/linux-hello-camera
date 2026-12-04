@@ -1,5 +1,7 @@
 #include "cli/daemon_commands.h"
 
+#include <algorithm>
+
 #include "cli/output.h"
 
 namespace lhc {
@@ -30,7 +32,16 @@ int runTestCommand(const ClientContext& context, const std::string& username) {
   std::string ignored;
   loadConfig(context.config_path, config, ignored);
 
-  const CallResult call = callDaemon(context, request, config.timeout_ms + kBusyWaitMs + kSlackMs);
+  const int check_ms = std::max(config.timeout_ms,
+                                config.fingerprint.enabled ? config.fingerprint.timeout_ms : 0);
+  // A finger that didn't match while the reader waits for another touch: "RETRY fingerprint N"
+  // with N reads left, before the JSON answer (the app says "try again").
+  const CallResult call = callDaemon(
+      context, request, check_ms + kBusyWaitMs + kSlackMs, [](const nlohmann::json& progress) {
+        if (progress.value("fingerprint", "") == "no_match") {
+          printLine("RETRY fingerprint " + std::to_string(progress.value("tries_left", 0)));
+        }
+      });
   const nlohmann::json reply = call.status == CallStatus::kOk ? call.reply : unreachableReply(call);
   printLine(reply.dump());
   return resultIs(reply, "ok") ? 0 : 1;

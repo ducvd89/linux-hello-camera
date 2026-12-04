@@ -8,6 +8,14 @@ import sys
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP_DIR)
 
+# The scripts put the installed /usr/lib/linux-hello-camera first on sys.path; import the
+# modules from here now so the tests always see this checkout's copies.
+import linux_hello_camera_common  # noqa: F401,E402
+try:
+    import linux_hello_camera_fingerprint  # noqa: F401,E402  (needs GLib)
+except ImportError:
+    pass
+
 _cache = {}
 
 

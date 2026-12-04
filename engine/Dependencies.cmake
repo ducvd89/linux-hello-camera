@@ -3,25 +3,42 @@
 # ==============================================================================
 include(FetchContent)
 
-# ONNX Runtime: the official prebuilt release.
-set(ONNXRUNTIME_VERSION "1.19.2")
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
-    set(ONNXRUNTIME_ARCH "linux-aarch64")
-else()
-    set(ONNXRUNTIME_ARCH "linux-x64")
+# ONNX Runtime: the distribution's when it is installed (Arch: onnxruntime-cpu), else the official
+# prebuilt release, downloaded and bundled next to the helper. -DLHC_BUNDLE_ONNXRUNTIME=ON forces
+# the download.
+option(LHC_BUNDLE_ONNXRUNTIME "Download and bundle ONNX Runtime even if the system has it" OFF)
+if(NOT LHC_BUNDLE_ONNXRUNTIME)
+    find_path(LHC_SYSTEM_ONNXRUNTIME_INCLUDE onnxruntime_cxx_api.h PATH_SUFFIXES onnxruntime)
+    find_library(LHC_SYSTEM_ONNXRUNTIME_LIB onnxruntime)
 endif()
+if(NOT LHC_BUNDLE_ONNXRUNTIME AND LHC_SYSTEM_ONNXRUNTIME_INCLUDE AND LHC_SYSTEM_ONNXRUNTIME_LIB)
+    set(LHC_SYSTEM_ONNXRUNTIME ON)
+    set(ONNXRUNTIME_INCLUDE_DIRS "${LHC_SYSTEM_ONNXRUNTIME_INCLUDE}")
+    set(ONNXRUNTIME_LIB "${LHC_SYSTEM_ONNXRUNTIME_LIB}")
+    get_filename_component(ONNXRUNTIME_LIB_DIR "${ONNXRUNTIME_LIB}" DIRECTORY)
+    message(STATUS "ONNX Runtime: system, ${ONNXRUNTIME_LIB}")
+else()
+    set(LHC_SYSTEM_ONNXRUNTIME OFF)
+    set(ONNXRUNTIME_VERSION "1.19.2")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
+        set(ONNXRUNTIME_ARCH "linux-aarch64")
+    else()
+        set(ONNXRUNTIME_ARCH "linux-x64")
+    endif()
 
-FetchContent_Declare(
-    onnxruntime
-    URL https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-${ONNXRUNTIME_ARCH}-${ONNXRUNTIME_VERSION}.tgz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-)
-FetchContent_MakeAvailable(onnxruntime)
+    FetchContent_Declare(
+        onnxruntime
+        URL https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-${ONNXRUNTIME_ARCH}-${ONNXRUNTIME_VERSION}.tgz
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_MakeAvailable(onnxruntime)
 
-set(ONNXRUNTIME_ROOT "${onnxruntime_SOURCE_DIR}")
-set(ONNXRUNTIME_INCLUDE_DIRS "${ONNXRUNTIME_ROOT}/include")
-set(ONNXRUNTIME_LIB_DIR "${ONNXRUNTIME_ROOT}/lib")
-find_library(ONNXRUNTIME_LIB onnxruntime PATHS ${ONNXRUNTIME_LIB_DIR} NO_DEFAULT_PATH REQUIRED)
+    set(ONNXRUNTIME_ROOT "${onnxruntime_SOURCE_DIR}")
+    set(ONNXRUNTIME_INCLUDE_DIRS "${ONNXRUNTIME_ROOT}/include")
+    set(ONNXRUNTIME_LIB_DIR "${ONNXRUNTIME_ROOT}/lib")
+    find_library(ONNXRUNTIME_LIB onnxruntime PATHS ${ONNXRUNTIME_LIB_DIR} NO_DEFAULT_PATH REQUIRED)
+    message(STATUS "ONNX Runtime: bundled ${ONNXRUNTIME_VERSION}")
+endif()
 
 # libturbojpeg (system package via pkg-config; stable soname) decodes MJPEG cameras.
 find_package(PkgConfig REQUIRED)

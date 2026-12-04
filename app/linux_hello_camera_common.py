@@ -68,6 +68,10 @@ DEFAULTS = {
         "enabled": False,
         "camera": "",
     },
+    "fingerprint": {
+        "enabled": False,
+        "timeout_ms": 8000,
+    },
     "confirm": {
         "enabled": True,
         "services": ["sudo", "polkit-1"],

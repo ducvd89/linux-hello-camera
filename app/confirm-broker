@@ -11,7 +11,8 @@ Runs from pam_exec in /etc/pam.d/sudo and /etc/pam.d/polkit-1, around pam_linux_
 leaves a small root process behind, listening on /run/linux-hello-camera/confirm/<pid>.sock, where <pid>
 is the process doing the authentication (sudo or polkit-agent-helper-1). After a face match, the
 engine runs confirm-hook, which connects there: the broker lights up Continue and passes the
-answer back. "failed" only runs when the face wasn't recognised, and tells the dialog.
+answer back. "failed" only runs when the face wasn't recognised, and tells the dialog. The helper
+sends "retry N" when a finger didn't match and the reader waits for another touch.
 
 This only shows things. The decision is made by confirm-hook after a face match, and only
 root can reach the socket. Any problem here just means no early dialog; confirm-hook then
@@ -126,6 +127,11 @@ def broker(server, pam_pid, kind, detail, user, env, timeout):
                     else:
                         hook = conn
                         send(dialog, message)
+                elif message.startswith("retry ") and not settled:
+                    # A finger didn't match; the reader waits for another touch
+                    if answer is None:
+                        send(dialog, message)
+                    conn.close()
                 elif message == "failed":
                     settled = True
                     if answer is None:

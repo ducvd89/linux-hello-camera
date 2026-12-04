@@ -13,6 +13,7 @@ add_library(lhc_daemon STATIC
 target_include_directories(lhc_daemon PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(lhc_daemon PUBLIC
     lhc_analysis
+    lhc_fingerprint
     lhc_protocol
     lhc_store
     nlohmann_json::nlohmann_json

@@ -65,6 +65,12 @@ struct Config {
     std::string camera;  // the colour camera next to the IR one
   } backlight;
 
+  // Fingerprint through fprintd, checked at the same time as the face (DESIGN.md "Fingerprint").
+  struct Fingerprint {
+    bool enabled = false;
+    int timeout_ms = 8000;  // how long to wait for a finger; the face keeps its own timeout_ms
+  } fingerprint;
+
   struct Confirm {
     bool enabled = true;
     std::vector<std::string> services = {"sudo", "polkit-1"};

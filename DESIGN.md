@@ -21,7 +21,7 @@ install.sh
 | `/usr/lib/linux-hello-camera/linux-hello-camera-helper` | Engine CLI (below); a thin client of the daemon for everything that touches face data |
 | `/usr/lib/linux-hello-camera/linux-hello-camerad` | Engine daemon, root, socket-activated: the only process that opens the camera for auth/enroll/test and the only one that can decrypt face templates |
 | `/usr/lib/systemd/system/linux-hello-camerad.{socket,service}` | `ListenStream=/run/linux-hello-camera/engine.sock`, `SocketMode=0666` (access is checked per request with SO_PEERCRED); the service exits after 60 s idle |
-| `/usr/lib/linux-hello-camera/libonnxruntime.so*` | Bundled ONNX Runtime (helper RUNPATH points here) |
+| `/usr/lib/libonnxruntime.so*` | ONNX Runtime from the `onnxruntime` package (`onnxruntime-cpu` on Arch). Only when the build finds none does it bundle its own in `/usr/lib/linux-hello-camera/` (helper RUNPATH `$ORIGIN`) |
 | `/usr/share/linux-hello-camera/models/*.onnx` | Models from biopass release 1.4.1 |
 | `/etc/linux-hello-camera/config.yaml` | System config, root:root 0644 (app writes it via its root helper) |
 | `/var/lib/linux-hello-camera/templates/<user>.{json,tpm.cred,tpm-sb.cred}` | The user's face templates: **embeddings only, no images**. With TPM encryption on: encrypted with `systemd-creds encrypt --with-key=host+tpm2 --name=linux-hello-camera-<user>` (the name ties a file to its user, so files can't be swapped), as `<user>.tpm-sb.cred` with `--tpm2-pcrs=7` when Secure Boot is on (only decrypts while the PC boots with the same Secure Boot state and keys), or `<user>.tpm.cred` without PCR binding when Secure Boot is off. With it off: `<user>.json`, plain embeddings (option 1). Directory root:root 0700, files 0600 either way. Only one exists per user. |
@@ -29,6 +29,7 @@ install.sh
 | `/usr/lib/linux-hello-camera/input-gate` | Key/click gate for the Plasma lock screen (app side) |
 | `/usr/lib/linux-hello-camera/confirm-broker`, `confirm-dialog` | Early "Making sure it's you" dialog (app side) |
 | `/usr/lib/linux-hello-camera/settings-helper` | The app's pkexec root helper |
+| `/usr/lib/linux-hello-camera/linux_hello_camera_fingerprint.py` | The app's fprintd client (enrol, list, remove the user's own fingers) |
 
 Models: `yolov8n-face.onnx` (detection), `edgeface_s_gamma_05.onnx` (default recognition),
 `edgeface_xs_gamma_06.onnx` (faster recognition), `minifas_v2.onnx` and
@@ -69,6 +70,9 @@ ai_antispoof:
 backlight:                      # a bright window behind you: confirm the face with the colour camera too
   enabled: false
   camera: ''                    # the colour camera next to the IR one (the app sets it)
+fingerprint:                    # fprintd, checked at the same time as the face (see "Fingerprint")
+  enabled: false
+  timeout_ms: 8000              # how long to wait for a finger (1000..60000; the app offers 2..30 s)
 confirm:
   enabled: true                 # ask before approving these services after a match
   services: [sudo, polkit-1]
@@ -115,7 +119,7 @@ newline-delimited JSON. The daemon reads the peer's uid/pid with SO_PEERCRED.
 | Request | Who may ask | Replies |
 |---|---|---|
 | `{"cmd":"auth","username":U,"service":S,"remote":bool}` | root, or the uid of U itself (the KDE lock screen asks as the user) | `{"result": ...}` with the same values as `test`, plus `"ignore"` |
-| `{"cmd":"test","username":U}` | root | `{"result":..., "best_score":..., "liveness_pairs":..., "elapsed_ms":..., ...}` |
+| `{"cmd":"test","username":U}` | root | `{"result":..., "best_score":..., "liveness_pairs":..., "elapsed_ms":..., ...}`; with `fingerprint.enabled` also `"fingerprint":` the finger's result and, after a match, `"method":"face"\|"fingerprint"` (see *Fingerprint*) |
 | `{"cmd":"enroll","username":U,"count":5[,"name":NAME \| "face":F]}` | root | `{"progress":i,"total":N}` lines, then `{"result":"ok","added":n,"colour_added":m,"face":F}` or `{"result":"error","detail":...}`; always appends: a new face (named NAME), or more pictures of face F. With `backlight.enabled` the colour camera takes `count` pictures alongside (N = 2 × count); more pictures of an existing face may be colour only when the IR ones can't pass the strobe check |
 | `{"cmd":"list","username":U}` | root, or the uid of U | `{"result":"ok","entries":[{"id","created","face","kind"}],"names":{F:NAME},"encryption":"tpm-sb"\|"tpm"\|"none","model":...}` or `{"result":"not_enrolled"}` / `{"result":"needs_reenrol","detail":...}` (never embeddings) |
 | `{"cmd":"remove","username":U,"id":ID}` (one picture) or `{...,"face":F}` (a whole face) / `{"cmd":"rename","username":U,"face":F,"name":NAME}` / `{"cmd":"clear","username":U}` | root | `{"result":"ok"}` |
@@ -136,7 +140,7 @@ polkit's protocol channel. It logs to syslog (`LOG_AUTHPRIV`, ident `linux-hello
 | Command | Run by | Output | Exit |
 |---|---|---|---|
 | `auth --username U [--service S]` | PAM module (as root for sudo/polkit/SDDM, as the user for the KDE lock screen) | nothing | 0 match, 1 no match, 2 ignore (disabled, not enrolled, ignored service, lid closed, remote (SSH) session, no camera, the app asking for admin rights) |
-| `test --username U` | app's root helper | one JSON line: `{"result": "ok"\|"not_recognised"\|"no_face"\|"liveness_failed"\|"not_enrolled"\|"needs_reenrol"\|"camera_unavailable"\|"too_dark"\|"busy"\|"error", "best_score": f, "liveness_pairs": n, "elapsed_ms": n}` | 0 if ok else 1 |
+| `test --username U` | app's root helper | one JSON line: `{"result": "ok"\|"not_recognised"\|"no_face"\|"liveness_failed"\|"not_enrolled"\|"needs_reenrol"\|"camera_unavailable"\|"too_dark"\|"no_finger"\|"busy"\|"error", "best_score": f, "liveness_pairs": n, "elapsed_ms": n}` plus `method` and `fingerprint` as in the daemon's reply | 0 if ok else 1 |
 | `enroll --username U [--count 5] [--name NAME \| --face F]` | app's root helper (root) | progress lines `PROGRESS i N`, then `OK n` or `ERR <reason>`. Adds to the user's existing template: a new face, or more pictures of face F | 0 ok |
 | `list --username U` | the app (as the user) or its root helper | the daemon's `list` reply as one JSON line | 0 |
 | `remove --username U --id ID\|--face F`, `rename --username U --face F --name NAME`, `clear --username U`, `migrate`, `set-encryption on\|off\|auto` | app's root helper / package scripts (root) | the daemon's reply as one JSON line | 0 ok |
@@ -190,6 +194,51 @@ anti-spoofing model. A glossy print with real glasses on it is the weak spot, wh
 fallback is off by default. The two cameras take turns (IR analysis on one frame, colour on the
 next) so neither falls behind and drops frames. `test` replies carry `"backlight": true` and the log
 line `backlight=1` when the fallback decided.
+
+### Fingerprint
+
+With `fingerprint.enabled` the daemon checks the user's finger through fprintd
+(`net.reactivated.Fprint` on the system bus, the service pam_fprintd uses) **at the same time** as
+the face, like Windows Hello: whichever matches first approves, and stops the other. Fingers are
+fprintd's, enrolled by the user (the app, `fprintd-enroll` or the desktop's settings); the engine
+keeps nothing about them.
+
+On its own thread, for `auth` and `test`: `GetDefaultDevice`, `ListEnrolledFingers(user)` (none:
+stop here, nothing is claimed), `Claim(user)`, `VerifyStart("any")`, then wait for `VerifyStatus`
+until `fingerprint.timeout_ms` or until the face matched. A finger that doesn't match gets up to 3
+reads in one check (like pam_fprintd's max-tries). Then `VerifyStop` and `Release`, however it ended.
+The face check asks between frames (at least every 100 ms) whether the finger matched.
+
+A miss with reads left is sent to the client at once, before the reply, as
+`{"progress":"fingerprint","fingerprint":"no_match","tries_left":N}`, so the user hears "try
+again" while the reader waits for the next touch. `auth` passes it on two ways:
+
+- to the PAM module, as `finger_retry N` (and `finger_failed` when the last read missed) on the pipe
+  named by `--report-fd`; the module shows it with `pam_info` ("Fingerprint not recognised. Try
+  again (N tries left)."), which sudo prints and the lock screen and admin prompts show;
+- to the confirm broker's dialog, as `retry N` on its socket (same trust checks as confirm-hook),
+  which says the same under "Making sure it's you".
+
+`test` prints `RETRY fingerprint N` lines before its JSON answer; settings-helper passes them on
+and the app's test dialog shows them.
+
+The finger's result is the reply's `"fingerprint"`: `match`, `no_match`, `no_finger` (nobody
+touched the reader in time), `cancelled` (the face matched first), and the ones that mean the
+finger isn't available, like a missing camera: `not_enrolled`, `no_reader` (no reader or no
+fprintd), `busy` (another program has the reader claimed, e.g. GDM's own fingerprint service),
+`error`. The reply's `"result"`:
+
+- `ok` with `"method":"face"` or `"fingerprint"` when either matched;
+- else the face's verdict when the face was really checked (not `camera_unavailable`/`error`);
+- else `not_recognised` for a finger that didn't match, `no_finger` when nobody touched it;
+- else, neither could check anything: `auth` returns `ignore` (the password decides) and `test`
+  the face's reason (`camera_unavailable`, `not_enrolled`, ...).
+
+So a PC without an IR camera, or a user without a face, can use the finger alone. A finger that
+doesn't match counts against the rate limit like a face that doesn't match; nobody touching the
+reader doesn't. The helper waits for the slower of `timeout_ms` and `fingerprint.timeout_ms`.
+The sandbox needs nothing new: the system bus is a filesystem socket (AF_UNIX) and fprintd opens
+the reader itself.
 
 `/run/linux-hello-camera/` holds `engine.sock` and must be reachable by every user (the KDE lock
 screen asks as the user). The confirm broker's sockets live in `/run/linux-hello-camera/confirm/`

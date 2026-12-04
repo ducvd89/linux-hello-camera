@@ -36,7 +36,8 @@ void silenceStdio() {
 
 }  // namespace
 
-int runDaemon(const DaemonOptions& options, Crypto& crypto, CameraOpener open_camera) {
+int runDaemon(const DaemonOptions& options, Crypto& crypto, CameraOpener open_camera,
+              std::shared_ptr<FingerprintVerifier> fingerprint) {
   if (options.log_stderr) {
     auto logger = spdlog::stderr_color_mt("linux-hello-camerad");
     logger->set_pattern("%^%l%$: %v");
@@ -66,7 +67,7 @@ int runDaemon(const DaemonOptions& options, Crypto& crypto, CameraOpener open_ca
   }
 
   TemplateStore store(options.templates_dir, crypto);
-  Engine engine(options.engine, store, std::move(open_camera));
+  Engine engine(options.engine, store, std::move(open_camera), std::move(fingerprint));
   Server server(engine, server_options);
   std::string error;
   if (!server.start(error)) {

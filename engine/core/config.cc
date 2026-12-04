@@ -85,6 +85,9 @@ Config parseConfig(const std::string& yaml_text) {
   read(root["backlight"], "enabled", c.backlight.enabled);
   read(root["backlight"], "camera", c.backlight.camera);
 
+  read(root["fingerprint"], "enabled", c.fingerprint.enabled);
+  read(root["fingerprint"], "timeout_ms", c.fingerprint.timeout_ms);
+
   read(root["confirm"], "enabled", c.confirm.enabled);
   readStrings(root["confirm"], "services", c.confirm.services);
   read(root["confirm"], "timeout_s", c.confirm.timeout_s);
@@ -95,6 +98,7 @@ Config parseConfig(const std::string& yaml_text) {
   c.recognition.frames_needed = std::clamp(c.recognition.frames_needed, 1, 3);
   c.ir_liveness.min_pairs = std::clamp(c.ir_liveness.min_pairs, 0, 3);
   c.confirm.timeout_s = std::clamp(c.confirm.timeout_s, 1, 600);
+  c.fingerprint.timeout_ms = std::clamp(c.fingerprint.timeout_ms, 1000, 60000);
   return c;
 }
 

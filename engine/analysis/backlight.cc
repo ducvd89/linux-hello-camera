@@ -68,7 +68,8 @@ bool BacklightTracker::satisfied() const {
 AuthReport runBacklightAuth(const Config& config, CameraStream& ir, CameraStream& colour,
                             Models& models, const std::vector<std::vector<float>>& enrolled,
                             std::chrono::steady_clock::time_point start,
-                            std::chrono::steady_clock::time_point deadline) {
+                            std::chrono::steady_clock::time_point deadline,
+                            const std::function<bool()>& cancelled) {
   using Clock = std::chrono::steady_clock;
   FrameAnalyzer analyzer(*models.detector, nullptr);  // IR: only where the face is, and liveness
   BacklightTracker tracker(config.recognition.frames_needed,
@@ -121,10 +122,16 @@ AuthReport runBacklightAuth(const Config& config, CameraStream& ir, CameraStream
 
   std::vector<Observation> observations;
   while (!succeeded) {
-    const auto left =
+    if (cancelled && cancelled()) {
+      break;
+    }
+    auto left =
         std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
     if (left <= 0) {
       break;
+    }
+    if (cancelled) {
+      left = std::min<decltype(left)>(left, kCancelPollMs);
     }
     Frame frame;
     const ReadStatus status = ir.next(frame, static_cast<int>(left));

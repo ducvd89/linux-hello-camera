@@ -10,6 +10,7 @@ falls back to the password.
 With --wait (started by confirm-broker before the face check) it opens in a waiting
 state, "Making sure it's you" with Continue greyed out, and reads the outcome on stdin:
     matched [SECONDS]   face recognised: Continue lights up, countdown starts
+    retry N             a finger didn't match; N more touches are allowed
     failed              not recognised: say so and close
 Without --wait the face has already been recognised.
 """
@@ -25,6 +26,20 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+try:
+    import linux_hello_camera_common as common  # noqa: E402
+except ImportError:  # the dialog still works, it just can't mention the fingerprint reader
+    common = None
+
+
+def fingerprint_on():
+    """Whether a finger can approve too (the engine checks it next to the face)."""
+    try:
+        return common is not None and common.get(common.load_config(), "fingerprint.enabled") is True
+    except Exception:  # an unreadable config only changes the wording
+        return False
 
 
 def display_name():
@@ -120,17 +135,23 @@ class ConfirmApp(Adw.Application):
 
     def show_waiting(self):
         self.title.set_label("Making sure it's you")
-        self.body.set_label("Look at the camera")
+        self.body.set_label("Look at the camera or touch the fingerprint reader" if fingerprint_on()
+                            else "Look at the camera")
         self.spinner.set_visible(True)
         self.allow.set_sensitive(False)
         self.cancel.grab_focus()
 
+    def show_retry(self, tries_left):
+        tries = "1 try" if tries_left == 1 else f"{tries_left} tries"
+        self.body.set_label(f"Fingerprint not recognised. Try again ({tries} left).")
+
     def show_recognised(self, seconds):
         self.title.set_label(f"Hi, {self.name}")
+        recognised = "Recognised." if fingerprint_on() else "Face recognised."
         if self.args.kind == "sudo":
-            self.body.set_label("Face recognised. Allow this command to run as administrator?")
+            self.body.set_label(f"{recognised} Allow this command to run as administrator?")
         else:
-            self.body.set_label("Face recognised. Allow the app that's asking to get administrator access?")
+            self.body.set_label(f"{recognised} Allow the app that's asking to get administrator access?")
         self.spinner.set_visible(False)
         self.allow.set_sensitive(True)
         self.allow.add_css_class("suggested-action")
@@ -162,6 +183,8 @@ class ConfirmApp(Adw.Application):
             if words[:1] == ["matched"] and not self.countdown_id:
                 seconds = int(words[1]) if len(words) > 1 and words[1].isdigit() else self.args.timeout
                 self.show_recognised(seconds)
+            elif words[:1] == ["retry"] and not self.countdown_id and len(words) > 1 and words[1].isdigit():
+                self.show_retry(int(words[1]))
             elif words[:1] == ["failed"]:
                 self.show_failed()
         return True

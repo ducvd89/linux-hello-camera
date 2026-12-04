@@ -28,6 +28,9 @@ ai_antispoof:
 backlight:                      # a bright window behind you: confirm the face with the colour camera too
   enabled: false
   camera: ''                    # the colour camera next to the IR one (set by the app)
+fingerprint:                    # fprintd: a finger works too, checked at the same time as the face
+  enabled: false
+  timeout_ms: 8000              # how long to wait for a finger
 confirm:
   enabled: true                 # ask before approving these services after a match
   services: [sudo, polkit-1]

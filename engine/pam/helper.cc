@@ -74,10 +74,15 @@ int main(int argc, char** argv) {
   // Everything that touches face data is a request to the daemon (DESIGN.md).
   std::string username, service;
   bool remote = false;
+  int report_fd = -1;
   auto auth_cmd = app.add_subcommand("auth", "Authenticate a user (run by the PAM module)");
   auth_cmd->add_option("--username,-u", username, "User to authenticate")->required();
   auth_cmd->add_option("--service,-s", service, "PAM service name");
   auth_cmd->add_flag("--remote", remote, "The PAM caller reported a remote host (PAM_RHOST)");
+  auth_cmd
+      ->add_option("--report-fd", report_fd,
+                   "Pipe from the PAM module for messages to show (fingerprint misses)")
+      ->check(CLI::Range(3, 1023));
 
   std::string test_user;
   auto test_cmd = app.add_subcommand("test", "Try a face match and print the result as JSON");
@@ -165,7 +170,14 @@ int main(int argc, char** argv) {
   };
 
   if (app.got_subcommand(auth_cmd)) {
-    return lhc::runAuthCommand(context, username, service, remote);
+    if (report_fd >= 0) {
+      if (fcntl(report_fd, F_GETFD) < 0) {
+        report_fd = -1;  // not open: nothing to report to
+      } else {
+        fcntl(report_fd, F_SETFD, FD_CLOEXEC);  // not for the confirm hook
+      }
+    }
+    return lhc::runAuthCommand(context, username, service, remote, report_fd);
   }
   if (app.got_subcommand(test_cmd)) {
     return lhc::runTestCommand(context, test_user);

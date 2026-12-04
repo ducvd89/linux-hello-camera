@@ -90,6 +90,8 @@ CONFIG_SCHEMA = {
     "ai_antispoof.threshold": ("float", 0.0, 1.0),
     "backlight.enabled": BOOL,
     "backlight.camera": ("device",),
+    "fingerprint.enabled": BOOL,
+    "fingerprint.timeout_ms": ("int", 2000, 30000),
     "confirm.enabled": BOOL,
     "confirm.timeout_s": ("int", 5, 60),
 }
@@ -136,6 +138,7 @@ def write_atomic(path, text, mode):
 
 # Entry and face ids from `list` are digits only (milliseconds since the epoch)
 FACE_ID = re.compile(r"[0-9]{1,20}", re.ASCII)
+RETRY_LINE = re.compile(r"RETRY fingerprint [0-9]{1,2}", re.ASCII)
 
 
 def check_face_name(name):
@@ -205,8 +208,21 @@ def cmd_clear_faces(user):
 
 
 def cmd_test(user):
-    # One JSON line is the whole answer; anything else the engine printed is noise
-    return engine_reply(["test", "--username", user])
+    # The JSON line is the answer; "RETRY fingerprint N" lines before it go out as they come so
+    # the app can say "try again". Anything else the engine printed is noise.
+    proc = subprocess.Popen([ENGINE, "test", "--username", user], env=engine_env(),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True, errors="replace")
+    answer = None
+    for line in proc.stdout:
+        line = line.strip()
+        if RETRY_LINE.fullmatch(line):
+            print(line, flush=True)
+        elif line.startswith("{"):
+            answer = line
+    if answer:
+        print(answer, flush=True)
+    return proc.wait()
 
 
 # ---------------------------------------------------------------- config

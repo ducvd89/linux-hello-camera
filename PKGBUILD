@@ -8,9 +8,10 @@ url="https://github.com/ducvd89/linux-hello-camera"
 license=('MIT')
 install=linux-hello-camera.install
 depends=('python' 'python-gobject' 'gtk4' 'libadwaita' 'polkit' 'ffmpeg' 'v4l-utils'
-         'python-yaml' 'libjpeg-turbo' 'pam' 'systemd')
-# The engine's CMake build downloads ONNX Runtime and a few small libraries (git),
-# so building needs network access.
+         'python-yaml' 'libjpeg-turbo' 'pam' 'systemd' 'onnxruntime')
+optdepends=('fprintd: unlock with a fingerprint too')
+# The engine's CMake build downloads a few small libraries (git), so building needs network
+# access. ONNX Runtime is the system's (onnxruntime-cpu provides it).
 makedepends=('cmake' 'ninja' 'git')
 backup=('etc/linux-hello-camera/config.yaml')
 
@@ -36,7 +37,7 @@ build() {
 package() {
 	local app="$startdir/app" lib=/usr/lib/linux-hello-camera
 
-	# Engine: PAM module, helper binary and the bundled ONNX Runtime
+	# Engine: PAM module, helper binary (ONNX Runtime is the onnxruntime package's)
 	DESTDIR="$pkgdir" cmake --install build
 
 	# Models
@@ -48,6 +49,7 @@ package() {
 	# The app and everything the PAM stack runs on its behalf
 	install -Dm755 "$app/linux_hello_camera.py" "$pkgdir$lib/linux_hello_camera.py"
 	install -Dm644 "$app/linux_hello_camera_common.py" "$pkgdir$lib/linux_hello_camera_common.py"
+	install -Dm644 "$app/linux_hello_camera_fingerprint.py" "$pkgdir$lib/linux_hello_camera_fingerprint.py"
 	install -Dm755 "$app/settings-helper" "$pkgdir$lib/settings-helper"
 	install -Dm755 "$app/input-gate" "$pkgdir$lib/input-gate"
 	install -Dm755 "$app/confirm-broker" "$pkgdir$lib/confirm-broker"

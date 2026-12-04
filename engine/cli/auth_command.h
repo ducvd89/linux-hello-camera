@@ -16,8 +16,13 @@ inline constexpr int kExitIgnore = 2;
 // stderr (the caller must have redirected them); logs to syslog. `remote` is set by the PAM module
 // when PAM_RHOST is non-empty. Returns kExitMatch, kExitNoMatch or kExitIgnore; a daemon that
 // cannot be reached or is busy is "ignore".
+//
+// A finger that didn't match is reported while the check goes on: as a line on `report_fd` (the
+// PAM module's pipe, -1 for none): "finger_retry N" when the reader waits for another touch with
+// N reads left, "finger_failed" when the last one missed; and as "retry N" to confirm-broker's
+// dialog, if one is open (DESIGN.md "Fingerprint").
 int runAuthCommand(const ClientContext& context, const std::string& username,
-                   const std::string& service, bool remote);
+                   const std::string& service, bool remote, int report_fd = -1);
 
 // True while a `pkexec <settings_helper> ...` process waits under `proc_root`: the app is asking
 // for admin rights. Face unlock then steps aside so changing face unlock itself always takes the

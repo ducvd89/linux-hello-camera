@@ -3,8 +3,10 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <exception>
+#include <thread>
 
 #include "analysis/authenticator.h"
 #include "analysis/backlight.h"
@@ -69,9 +71,9 @@ json Engine::handle(const Request& request, const Emit& emit) {
   try {
     switch (request.cmd) {
       case Cmd::kAuth:
-        return verify(request, true);
+        return verify(request, true, emit);
       case Cmd::kTest:
-        return verify(request, false);
+        return verify(request, false, emit);
       case Cmd::kEnroll:
         return enroll(request, emit);
       case Cmd::kList:
@@ -152,11 +154,11 @@ bool Engine::ensureModels(const Config& config, std::string& error) {
   return true;
 }
 
-json Engine::verify(const Request& request, bool is_auth) {
+json Engine::verify(const Request& request, bool is_auth, const Emit& emit) {
   const std::string& user = request.username;
   const std::string service = request.service.empty() ? "-" : request.service;
 
-  // `result` is what `test` reports; `auth` turns every case that is not about the face into
+  // `result` is what `test` reports; `auth` turns every case that is not about the person into
   // "ignore" so PAM falls through to the password.
   auto refuse = [&](const char* test_result, const std::string& detail) {
     spdlog::info("user={} service={} {}: {}", user, service, is_auth ? "ignored" : test_result,
@@ -184,31 +186,40 @@ json Engine::verify(const Request& request, bool is_auth) {
       return refuse("ignore", "too many failed attempts");
     }
   }
-  if (config.camera.empty()) {
-    return refuse("camera_unavailable", "no camera configured");
-  }
 
+  // The face takes part unless something rules it out; `face_off` is then what `test` reports.
+  std::string face_off, face_off_detail;
   std::vector<std::vector<float>> enrolled, colour_enrolled;
-  {
+  if (config.camera.empty()) {
+    face_off = "camera_unavailable";
+    face_off_detail = "no camera configured";
+  } else {
     std::lock_guard<std::mutex> lock(store_mutex_);
     const Storage target = effectiveStorage(config);
     reconcileUser(user, target);
     const LoadResult loaded = store_.load(user, config.recognition.model, target);
     if (loaded.status == LoadStatus::kNotEnrolled) {
-      return refuse("not_enrolled", "no template");
-    }
-    if (loaded.status == LoadStatus::kNeedsReenrol) {
-      return refuse("needs_reenrol", "needs re-enrolment: " + loaded.detail);
-    }
-    for (const TemplateEntry& e : loaded.tmpl.entries) {
-      (e.kind == kColourKind ? colour_enrolled : enrolled).push_back(e.embedding);
+      face_off = "not_enrolled";
+      face_off_detail = "no template";
+    } else if (loaded.status == LoadStatus::kNeedsReenrol) {
+      face_off = "needs_reenrol";
+      face_off_detail = "needs re-enrolment: " + loaded.detail;
+    } else {
+      for (const TemplateEntry& e : loaded.tmpl.entries) {
+        (e.kind == kColourKind ? colour_enrolled : enrolled).push_back(e.embedding);
+      }
+      if (enrolled.empty()) {
+        face_off = "not_enrolled";
+        face_off_detail = "template has no IR pictures";
+      }
     }
   }
-  if (enrolled.empty()) {
-    return refuse("not_enrolled", "template has no IR pictures");
+  const bool face_on = face_off.empty();
+  // Whether the user has fingers enrolled is fprintd's to say, so the finger is tried when on.
+  const bool finger_on = config.fingerprint.enabled && fingerprint_ != nullptr;
+  if (!face_on && !finger_on) {
+    return refuse(face_off.c_str(), face_off_detail);
   }
-  const bool backlight = config.backlight.enabled && !config.backlight.camera.empty() &&
-                         !colour_enrolled.empty();
 
   SessionGate::Lock session = gate_.acquire(options_.busy_wait);
   if (!session) {
@@ -217,43 +228,136 @@ json Engine::verify(const Request& request, bool is_auth) {
   }
   const auto start = Clock::now();
 
-  CameraStream camera = cameraStream(open_camera_, config.camera);
-  if (!camera.open(error)) {
-    return refuse("camera_unavailable", error);
-  }
-  if (!ensureModels(config, error)) {
-    return refuse("error", error);
+  // Face and finger at the same time: whichever matches first stops the other.
+  FingerResult finger = FingerResult::kNotEnrolled;
+  std::string finger_detail;
+  std::atomic<bool> finger_matched{false}, stop_finger{false};
+  struct FingerThread {
+    std::thread thread;
+    std::atomic<bool>& stop;
+    ~FingerThread() {  // also when the face check throws
+      stop = true;
+      if (thread.joinable()) {
+        thread.join();
+      }
+    }
+  } finger_thread{std::thread(), stop_finger};
+  if (finger_on) {
+    const auto finger_deadline = start + std::chrono::milliseconds(config.fingerprint.timeout_ms);
+    finger_thread.thread = std::thread([&] {
+      // A miss with reads left: the client says "try again" (only this thread emits meanwhile).
+      const FingerRetry on_retry = [&](int tries_left) {
+        spdlog::info("user={} service={} fingerprint=no_match tries_left={}", user, service,
+                     tries_left);
+        if (emit) {
+          emit(json{{"progress", "fingerprint"}, {"fingerprint", "no_match"},
+                    {"tries_left", tries_left}});
+        }
+      };
+      finger = fingerprint_->verify(user, finger_deadline, stop_finger, finger_detail, on_retry);
+      finger_matched = finger == FingerResult::kMatch;
+    });
   }
 
-  AuthReport report = runAuth(config, camera, models_, enrolled, start,
-                              start + std::chrono::milliseconds(config.timeout_ms), backlight);
-  if (report.backlit) {
+  AuthReport report;
+  if (face_on) {
+    report = checkFace(config, enrolled, colour_enrolled, start,
+                       finger_on ? std::function<bool()>([&] { return finger_matched.load(); })
+                                 : std::function<bool()>());
+    if (report.verdict == Verdict::kOk) {
+      stop_finger = true;
+    }
+  } else {
+    report.detail = face_off_detail;
+  }
+  if (finger_thread.thread.joinable()) {
+    finger_thread.thread.join();  // a finger can still come after the face gave up
+  }
+  report.elapsed_ms = static_cast<int>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
+
+  const bool face_ok = face_on && report.verdict == Verdict::kOk;
+  const bool finger_ok = finger == FingerResult::kMatch;
+  // Only a face or finger that was actually checked says anything about the person.
+  const bool face_tried = face_on && report.verdict != Verdict::kCameraUnavailable &&
+                          report.verdict != Verdict::kError;
+  const bool finger_tried = finger_on && fingerAttempted(finger);
+
+  std::string result, method;
+  if (face_ok || finger_ok) {
+    result = "ok";
+    method = face_ok ? "face" : "fingerprint";
+  } else if (face_tried) {
+    result = verdictName(report.verdict);
+  } else if (finger_tried) {
+    result = finger == FingerResult::kNoMatch ? "not_recognised" : "no_finger";
+  } else {
+    result = face_on ? verdictName(report.verdict) : face_off;
+  }
+
+  if (is_auth) {
+    if (result == "ok") {
+      limiter_.recordSuccess(user);
+    } else if ((face_tried && countsAsFailedAttempt(report.verdict)) ||
+               finger == FingerResult::kNoMatch) {
+      limiter_.recordFailure(user, Clock::now());
+    }
+  }
+  spdlog::info("user={} service={} result={}{} best_score={:.3f} pairs={} elapsed_ms={}{}{}", user,
+               service, result, method.empty() ? "" : " method=" + method, report.best_score,
+               report.liveness_pairs, report.elapsed_ms, report.used_colour ? " backlight=1" : "",
+               finger_on ? std::string(" fingerprint=") + fingerResultName(finger) : "");
+
+  // Neither could check anything (no camera, no reader, nothing enrolled): the password decides.
+  const bool nothing_checked = !face_tried && !finger_tried && result != "ok";
+  json reply = reportReply(report, is_auth && nothing_checked ? "ignore" : result.c_str());
+  if (!method.empty()) {
+    reply["method"] = method;
+  }
+  if (finger_on) {
+    reply["fingerprint"] = fingerResultName(finger);
+    if (!finger_detail.empty() && !fingerAttempted(finger)) {
+      reply["fingerprint_detail"] = finger_detail;
+    }
+  }
+  return reply;
+}
+
+AuthReport Engine::checkFace(const Config& config, const std::vector<std::vector<float>>& enrolled,
+                             const std::vector<std::vector<float>>& colour_enrolled,
+                             Clock::time_point start, const std::function<bool()>& cancelled) {
+  AuthReport report;
+  std::string error;
+  CameraStream camera = cameraStream(open_camera_, config.camera);
+  if (!camera.open(error)) {
+    report.verdict = Verdict::kCameraUnavailable;
+    report.detail = error;
+    return report;
+  }
+  if (!ensureModels(config, error)) {
+    report.verdict = Verdict::kError;
+    report.detail = error;
+    return report;
+  }
+
+  const bool backlight = config.backlight.enabled && !config.backlight.camera.empty() &&
+                         !colour_enrolled.empty();
+  report = runAuth(config, camera, models_, enrolled, start,
+                   start + std::chrono::milliseconds(config.timeout_ms), backlight, cancelled);
+  if (report.backlit && !(cancelled && cancelled())) {
     // Too dark for the IR checks: confirm with the colour camera too, with a fresh timeout.
     CameraStream colour = cameraStream(open_camera_, config.backlight.camera, true);
     if (colour.open(error)) {
       report = runBacklightAuth(config, camera, colour, models_, colour_enrolled, start,
-                                Clock::now() + std::chrono::milliseconds(config.timeout_ms));
+                                Clock::now() + std::chrono::milliseconds(config.timeout_ms),
+                                cancelled);
       colour.close();
     } else {
       spdlog::warn("backlight fallback skipped: colour camera: {}", error);
     }
   }
   camera.close();
-
-  if (is_auth) {
-    if (report.verdict == Verdict::kOk) {
-      limiter_.recordSuccess(user);
-    } else if (countsAsFailedAttempt(report.verdict)) {
-      limiter_.recordFailure(user, Clock::now());
-    }
-  }
-  spdlog::info("user={} service={} result={} best_score={:.3f} pairs={} elapsed_ms={}{}", user,
-               service, verdictName(report.verdict), report.best_score, report.liveness_pairs,
-               report.elapsed_ms, report.used_colour ? " backlight=1" : "");
-
-  const bool not_face_related =
-      report.verdict == Verdict::kCameraUnavailable || report.verdict == Verdict::kError;
-  return reportReply(report, is_auth && not_face_related ? "ignore" : verdictName(report.verdict));
+  return report;
 }
 
 json Engine::enroll(const Request& request, const Emit& emit) {

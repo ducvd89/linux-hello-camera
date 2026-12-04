@@ -273,7 +273,8 @@ struct EngineFixture {
   std::unique_ptr<Engine> engine;
 
   EngineFixture(bool tpm2, bool secure_boot, const std::string& config_body,
-                std::chrono::milliseconds busy_wait = std::chrono::milliseconds(200))
+                std::chrono::milliseconds busy_wait = std::chrono::milliseconds(200),
+                std::shared_ptr<FingerprintVerifier> fingerprint = nullptr)
       : store(dir.file("templates"), crypto) {
     lhc_test::fakeHardware(hw, tpm2, secure_boot);
     dir.write("config.yaml", config_body);
@@ -289,15 +290,21 @@ struct EngineFixture {
     options.busy_wait = busy_wait;
     engine = std::make_unique<Engine>(
         options, store,
-        [this](const std::string& d, bool c, std::string& e) { return opener(d, c, e); });
+        [this](const std::string& d, bool c, std::string& e) { return opener(d, c, e); },
+        std::move(fingerprint));
   }
 
   json call(const std::string& line) {
     Request r;
     std::string error;
     CHECK(parseRequest(line, r, error));
-    return engine->handle(r, [](const json&) { return true; });
+    progress.clear();
+    return engine->handle(r, [this](const json& p) {
+      progress.push_back(p);
+      return true;
+    });
   }
+  std::vector<json> progress;  // the progress lines of the last call
 
   void enrol(const std::string& user, Storage as,
              const std::string& model = "edgeface_s_gamma_05.onnx") {
@@ -545,6 +552,135 @@ void testEngineAuthIgnoreCases() {
   }
 }
 
+// A fingerprint reader that answers what the test says, or waits to be stopped.
+struct FakeFinger : FingerprintVerifier {
+  FingerResult answer = FingerResult::kMatch;
+  bool wait_for_stop = false;
+  int misses = 0;  // fingers that don't match before `answer`, each with another read
+  std::atomic<int> calls{0};
+  std::string user;
+
+  explicit FakeFinger(FingerResult a, bool wait = false) : answer(a), wait_for_stop(wait) {}
+
+  FingerResult verify(const std::string& username, std::chrono::steady_clock::time_point deadline,
+                      const std::atomic<bool>& stop, std::string& detail,
+                      const FingerRetry& on_retry) override {
+    ++calls;
+    user = username;
+    for (int i = 0; i < misses && on_retry; ++i) {
+      on_retry(misses - i);
+    }
+    if (!wait_for_stop) {
+      detail = "fake";
+      return answer;
+    }
+    while (!stop && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return stop ? FingerResult::kCancelled : FingerResult::kTimeout;
+  }
+};
+
+// Face and finger together (DESIGN.md "Fingerprint"). The tests have no models, so the face never
+// matches here; these cover the finger and how the two results combine.
+void testEngineFingerprint() {
+  const std::string finger_on = "fingerprint:\n  enabled: true\n  timeout_ms: 1000\n";
+  const std::string no_confirm = "confirm:\n  enabled: false\n";
+  auto result = [](const json& r) { return r.value("result", std::string()); };
+  {
+    // No camera at all: the finger alone unlocks.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kMatch);
+    EngineFixture f(false, false, no_confirm + finger_on, std::chrono::milliseconds(200), finger);
+    const json r = f.call(R"({"cmd":"auth","username":"alice","service":"sudo"})");
+    CHECK(result(r) == "ok" && r.value("method", "") == "fingerprint" &&
+          r.value("fingerprint", "") == "match");
+    CHECK(finger->user == "alice");
+    const json t = f.call(R"({"cmd":"test","username":"alice"})");
+    CHECK(result(t) == "ok" && t.value("method", "") == "fingerprint");
+  }
+  {
+    // Switched off in the config: the reader isn't asked.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kMatch);
+    EngineFixture f(false, false, no_confirm, std::chrono::milliseconds(200), finger);
+    const json r = f.call(R"({"cmd":"auth","username":"alice"})");
+    CHECK(result(r) == "ignore" && !r.contains("fingerprint"));
+    CHECK(finger->calls == 0);
+  }
+  {
+    // Neither can check anything: the password decides, and test says why.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kNotEnrolled);
+    EngineFixture f(false, false, no_confirm + finger_on, std::chrono::milliseconds(200), finger);
+    const json r = f.call(R"({"cmd":"auth","username":"alice"})");
+    CHECK(result(r) == "ignore" && r.value("fingerprint", "") == "not_enrolled");
+    CHECK(r.value("fingerprint_detail", "") == "fake");
+    const json t = f.call(R"({"cmd":"test","username":"alice"})");
+    CHECK(result(t) == "camera_unavailable" && t.value("fingerprint", "") == "not_enrolled");
+  }
+  {
+    // A face that can't be checked (camera won't open) doesn't stop the finger.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kMatch);
+    EngineFixture f(false, false, "camera: /dev/video2\n" + no_confirm + finger_on,
+                    std::chrono::milliseconds(200), finger);
+    f.enrol("alice", Storage::kNone);
+    const json r = f.call(R"({"cmd":"auth","username":"alice"})");
+    CHECK(result(r) == "ok" && r.value("method", "") == "fingerprint");
+  }
+  {
+    // A reader that is busy or missing is like a missing camera: ignore, the camera's reason kept.
+    for (FingerResult unavailable :
+         {FingerResult::kNoDevice, FingerResult::kBusy, FingerResult::kError}) {
+      auto finger = std::make_shared<FakeFinger>(unavailable);
+      EngineFixture f(false, false, "camera: /dev/video2\n" + no_confirm + finger_on,
+                      std::chrono::milliseconds(200), finger);
+      f.enrol("alice", Storage::kNone);
+      const json r = f.call(R"({"cmd":"auth","username":"alice"})");
+      CHECK(result(r) == "ignore" && r.value("detail", "") == "no camera in this test");
+      CHECK(r.value("fingerprint", "") == fingerResultName(unavailable));
+    }
+  }
+  {
+    // A finger that doesn't match is a failed attempt, and counts towards the rate limit.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kNoMatch);
+    EngineFixture f(false, false, no_confirm + finger_on, std::chrono::milliseconds(200), finger);
+    CHECK(result(f.call(R"({"cmd":"test","username":"alice"})")) == "not_recognised");
+    for (int i = 0; i < 5; ++i) {
+      CHECK(result(f.call(R"({"cmd":"auth","username":"alice"})")) == "not_recognised");
+    }
+    const json r = f.call(R"({"cmd":"auth","username":"alice"})");
+    CHECK(result(r) == "ignore" && r.value("detail", "") == "too many failed attempts");
+    CHECK(finger->calls == 6);  // test + 5 auth; the blocked one never reached the reader
+  }
+  {
+    // Each miss with reads left goes to the client as a progress line, then the last read decides.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kMatch);
+    finger->misses = 2;
+    EngineFixture f(false, false, no_confirm + finger_on, std::chrono::milliseconds(200), finger);
+    const json r = f.call(R"({"cmd":"auth","username":"alice","service":"sudo"})");
+    CHECK(result(r) == "ok" && r.value("method", "") == "fingerprint");
+    CHECK(f.progress.size() == 2);
+    if (f.progress.size() == 2) {
+      CHECK(f.progress[0].value("progress", "") == "fingerprint" &&
+            f.progress[0].value("fingerprint", "") == "no_match" &&
+            f.progress[0].value("tries_left", 0) == 2);
+      CHECK(f.progress[1].value("tries_left", 0) == 1);
+    }
+    finger->answer = FingerResult::kNoMatch;
+    CHECK(result(f.call(R"({"cmd":"test","username":"alice"})")) == "not_recognised");
+    CHECK(f.progress.size() == 2);
+  }
+  {
+    // Nobody touches the reader: no match (not ignore), and not a failed attempt either.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kTimeout, true);
+    EngineFixture f(false, false, no_confirm + finger_on, std::chrono::milliseconds(200), finger);
+    const auto start = std::chrono::steady_clock::now();
+    const json r = f.call(R"({"cmd":"auth","username":"alice"})");
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(result(r) == "no_finger" && r.value("fingerprint", "") == "no_finger");
+    CHECK(took >= std::chrono::milliseconds(900) && took < std::chrono::milliseconds(3000));
+    CHECK(!f.engine->hasRecentFailures());
+  }
+}
+
 // Two requests want the camera: the second waits, then gets "busy".
 void testEngineBusy() {
   EngineFixture f(false, false, "camera: /dev/video2\nconfirm:\n  enabled: false\n",
@@ -700,6 +836,7 @@ void testDaemon() {
   testEngineReconcile();
   testEngineListRemoveClear();
   testEngineAuthIgnoreCases();
+  testEngineFingerprint();
   testEngineBusy();
   testServerPeerCredentials();
   testServerIdleExit();

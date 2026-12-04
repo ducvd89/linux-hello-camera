@@ -7,11 +7,13 @@
 #include <nlohmann/json.hpp>
 #include <string>
 
+#include "analysis/authenticator.h"
 #include "analysis/models.h"
 #include "camera/frame_source.h"
 #include "daemon/protocol.h"
 #include "daemon/rate_limiter.h"
 #include "daemon/session_gate.h"
+#include "fingerprint/fingerprint.h"
 #include "store/template_store.h"
 
 namespace lhc {
@@ -37,8 +39,13 @@ struct EngineOptions {
 // loaded models are used one at a time (SessionGate), template files are serialised by a mutex.
 class Engine {
  public:
-  Engine(EngineOptions options, TemplateStore& store, CameraOpener open_camera)
-      : options_(std::move(options)), store_(store), open_camera_(std::move(open_camera)) {}
+  // `fingerprint` checks fingers next to the face (null: no fingerprint, as in most tests).
+  Engine(EngineOptions options, TemplateStore& store, CameraOpener open_camera,
+         std::shared_ptr<FingerprintVerifier> fingerprint = nullptr)
+      : options_(std::move(options)),
+        store_(store),
+        open_camera_(std::move(open_camera)),
+        fingerprint_(std::move(fingerprint)) {}
 
   // Handles a request, emitting progress lines through `emit`, and returns the final reply.
   nlohmann::json handle(const Request& request, const Emit& emit);
@@ -49,7 +56,13 @@ class Engine {
   bool hasRecentFailures();
 
  private:
-  nlohmann::json verify(const Request& request, bool is_auth);
+  // `emit` gets a progress line for each finger that didn't match while another touch is awaited.
+  nlohmann::json verify(const Request& request, bool is_auth, const Emit& emit);
+  // The face half of verify, on the caller's thread; `cancelled` says the finger already matched.
+  AuthReport checkFace(const Config& config, const std::vector<std::vector<float>>& enrolled,
+                       const std::vector<std::vector<float>>& colour_enrolled,
+                       std::chrono::steady_clock::time_point start,
+                       const std::function<bool()>& cancelled);
   nlohmann::json enroll(const Request& request, const Emit& emit);
   nlohmann::json list(const Request& request);
   nlohmann::json remove(const Request& request);
@@ -69,6 +82,7 @@ class Engine {
   EngineOptions options_;
   TemplateStore& store_;
   CameraOpener open_camera_;
+  std::shared_ptr<FingerprintVerifier> fingerprint_;
   RateLimiter limiter_;
   SessionGate gate_;
   std::mutex store_mutex_;

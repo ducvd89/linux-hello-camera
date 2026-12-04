@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <vector>
 
 #include "analysis/authenticator.h"
@@ -73,6 +74,7 @@ bool sameFace(const Sighting& colour, const Sighting& ir);
 AuthReport runBacklightAuth(const Config& config, CameraStream& ir, CameraStream& colour,
                             Models& models, const std::vector<std::vector<float>>& enrolled,
                             std::chrono::steady_clock::time_point start,
-                            std::chrono::steady_clock::time_point deadline);
+                            std::chrono::steady_clock::time_point deadline,
+                            const std::function<bool()>& cancelled = {});
 
 }  // namespace lhc

@@ -54,7 +54,8 @@ float medianOf(std::vector<float> values) {
 AuthReport runAuth(const Config& config, CameraStream& camera, Models& models,
                    const std::vector<std::vector<float>>& enrolled,
                    std::chrono::steady_clock::time_point start,
-                   std::chrono::steady_clock::time_point deadline, bool stop_when_backlit) {
+                   std::chrono::steady_clock::time_point deadline, bool stop_when_backlit,
+                   const std::function<bool()>& cancelled) {
   using Clock = std::chrono::steady_clock;
   const bool liveness_on = config.ir_liveness.enabled;
   const GainParams gain_params{config.ir_liveness.min_face_gain, config.ir_liveness.min_gain_ratio};
@@ -103,10 +104,16 @@ AuthReport runAuth(const Config& config, CameraStream& camera, Models& models,
 
   std::vector<Observation> observations;
   while (!succeeded) {
-    const auto left =
+    if (cancelled && cancelled()) {
+      break;
+    }
+    auto left =
         std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
     if (left <= 0) {
       break;
+    }
+    if (cancelled) {
+      left = std::min<decltype(left)>(left, kCancelPollMs);
     }
     Frame frame;
     const ReadStatus status = camera.next(frame, static_cast<int>(left));

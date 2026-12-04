@@ -17,6 +17,8 @@ struct ClientContext {
   std::string confirm_hook = kConfirmHook;
   std::string settings_helper = kSettingsHelper;
   std::string proc_root = "/proc";
+  // Where confirm-broker listens, one socket per authenticating process (app/confirm-broker).
+  std::string confirm_dir = "/run/linux-hello-camera/confirm";
 };
 
 enum class CallStatus {

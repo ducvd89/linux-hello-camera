@@ -7,11 +7,12 @@ and the app change on your system.
 ## What `install.sh` does
 
 1. Installs the build tools and runtime dependencies with pacman (`base-devel`, `git`, `cmake`,
-   `ninja`, `v4l-utils`, `python-yaml`, GTK and libadwaita, ffmpeg, ...).
+   `ninja`, `v4l-utils`, `python-yaml`, `onnxruntime-cpu`, GTK and libadwaita, ffmpeg, ...).
 2. Builds the package from the root [`PKGBUILD`](../PKGBUILD) with `makepkg`, out of tree in
-   `~/.cache/linux-hello-camera-install`. The engine's CMake build fetches ONNX Runtime and a few
-   small libraries, and the five face models come from the biopass 1.4.1 release, so it needs
-   internet.
+   `~/.cache/linux-hello-camera-install`. The engine's CMake build fetches a few small libraries,
+   and the five face models come from the biopass 1.4.1 release, so it needs internet. ONNX
+   Runtime is Arch's `onnxruntime-cpu` package (step 1); the engine only downloads and bundles its
+   own copy when the system has none (`-DLHC_BUNDLE_ONNXRUNTIME=ON` forces that).
 3. Installs the package with `pacman -U`.
 4. Finds the first IR camera (a `GREY`-format V4L2 device) and sets it as `camera` in the config,
    unless one is already set.
@@ -25,6 +26,7 @@ It doesn't turn face unlock on anywhere new. That's what the app's switches are 
 | `/usr/bin/linux-hello-camera` | link to `linux_hello_camera.py` | the app |
 | `/usr/lib/linux-hello-camera/linux_hello_camera.py` | `app/` | the GTK app, runs as you |
 | `/usr/lib/linux-hello-camera/linux_hello_camera_common.py` | `app/` | config defaults and reading, socket and desktop helpers shared by the scripts below |
+| `/usr/lib/linux-hello-camera/linux_hello_camera_fingerprint.py` | `app/` | talks to fprintd as you: lists, enrols and removes your own fingers |
 | `/usr/lib/linux-hello-camera/settings-helper` | `app/` | root helper, only started through pkexec |
 | `/usr/lib/linux-hello-camera/input-gate` | `app/` | waits for a key press or click on the Plasma lock screen |
 | `/usr/lib/linux-hello-camera/confirm-dialog` | `app/` | the confirmation window (runs as you) |
@@ -115,6 +117,21 @@ away. The gate is `requisite`: if it fails or is missing, the face check fails a
 is skipped. It needs your account to be in the `input` group; without it, the gate lets the
 scan start straight away and the app shows a note on the switch.
 
+## Fingerprint
+
+The *Fingerprint* group on the *Face Unlock* tab talks to fprintd directly, as you, over the
+system bus: listing your fingers needs nothing, and fprintd itself asks for your password before
+enrolling or removing one (its polkit action `net.reactivated.fprint.device.enroll`). The settings
+helper isn't involved. *Unlock with a fingerprint too* sets `fingerprint.enabled` through the
+helper; the engine then checks the finger next to the face in every service that has face unlock
+(see *Fingerprint* in [DESIGN.md](../DESIGN.md)). No PAM lines change: the same
+`pam_linux_hello_camera.so` line covers both.
+
+KDE's `kde-fingerprint` service already runs `pam_fprintd.so` after our line, so on the Plasma
+lock screen a finger still works after the face check has given up. GNOME runs its own
+`gdm-fingerprint` service next to `gdm-password`; whichever claims the reader first uses it, and
+the other treats the reader as busy (the password still works).
+
 ## Confirming sudo and admin prompts
 
 *Confirm sudo and admin prompts* sets `confirm.enabled` in the config (default on, for the
@@ -168,6 +185,7 @@ on colour images, so they're for colour cameras, not for IR ones.
 ```
 linux_hello_camera.py                  the app
 linux_hello_camera_common.py           config defaults/reading, sockets, desktop session lookup
+linux_hello_camera_fingerprint.py      fprintd client: your fingers (enrol, list, remove)
 settings-helper                        root helper, only started through pkexec
 input-gate                             waits for a key press or click on the Plasma lock screen
 confirm-dialog, confirm-hook           confirmation dialog, and the engine's step that asks it

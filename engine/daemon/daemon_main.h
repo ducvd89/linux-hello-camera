@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 
 #include "daemon/engine.h"
@@ -20,6 +21,8 @@ struct DaemonOptions {
 // The daemon: logging, stdio, socket, signal handling, startup reconcile, then serve until idle or
 // SIGTERM. Returns the process exit code. Production and test mains differ only in the options,
 // the Crypto and the camera opener they pass.
-int runDaemon(const DaemonOptions& options, Crypto& crypto, CameraOpener open_camera);
+// `fingerprint` may be null (no fingerprint support, as in the test daemon).
+int runDaemon(const DaemonOptions& options, Crypto& crypto, CameraOpener open_camera,
+              std::shared_ptr<FingerprintVerifier> fingerprint = nullptr);
 
 }  // namespace lhc

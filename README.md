@@ -57,6 +57,22 @@ Open **Linux Hello Camera** from your app grid.
 Your password always still works. If it doesn't recognise you within a few seconds, a message
 says *Couldn't recognise you* (for sudo and admin prompts) and you just type your password as usual.
 
+### Fingerprint too
+
+If your PC has a fingerprint reader that works with Linux (`fprintd`), it can unlock the same
+places as your face, at the same time: look at the camera *or* touch the reader, whichever is
+quicker. A PC without an IR camera can use the fingerprint alone.
+
+1. Install fprintd if it isn't: `sudo pacman -S fprintd`.
+2. On the *Face Unlock* tab, under **Fingerprint**, click **Add Finger**, pick a finger and touch
+   the reader until it's done (fprintd asks for your password first).
+3. Turn on **Unlock with a fingerprint too**. The switches under *Use Face and Fingerprint
+   Unlock For* now cover both. **Test** accepts either.
+
+Fingers are kept by fprintd, so they are the same ones your desktop's fingerprint settings show.
+*Settings* → *Fingerprint timeout* sets how long it waits for a finger (8 seconds by default)
+before you can type your password.
+
 ### If something isn't right
 
 - **Wrong camera, or no face found**: on the *Camera* tab, click **Preview**, pick the camera

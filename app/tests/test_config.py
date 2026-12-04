@@ -148,6 +148,13 @@ class SetValues(ConfigCase):
         self.assertIs(data["confirm"]["enabled"], False)
         self.assertEqual(data["recognition"]["model"], "edgeface_xs_gamma_06.onnx")
 
+    def test_fingerprint(self):
+        run_set("fingerprint.enabled=true", "fingerprint.timeout_ms=12000")
+        data = self.saved()
+        self.assertIs(data["fingerprint"]["enabled"], True)
+        self.assertEqual(data["fingerprint"]["timeout_ms"], 12000)
+        self.assertIn("true or false", fails("fingerprint.enabled=1"))
+
     def test_abort_if_ssh(self):
         run_set("abort_if_ssh=false")
         self.assertIs(self.saved()["abort_if_ssh"], False)
@@ -167,7 +174,8 @@ class SetValues(ConfigCase):
     def test_range_edges(self):
         for pair in ("recognition.threshold=0.30", "recognition.threshold=0.90", "recognition.frames_needed=1",
                      "recognition.frames_needed=3", "timeout_ms=1000", "timeout_ms=15000",
-                     "confirm.timeout_s=5", "confirm.timeout_s=60"):
+                     "confirm.timeout_s=5", "confirm.timeout_s=60",
+                     "fingerprint.timeout_ms=2000", "fingerprint.timeout_ms=30000"):
             run_set(pair)
 
     def test_out_of_range_is_refused_and_nothing_is_written(self):
@@ -175,7 +183,8 @@ class SetValues(ConfigCase):
                      "recognition.frames_needed=4", "timeout_ms=999", "timeout_ms=15001",
                      "confirm.timeout_s=4", "confirm.timeout_s=61", "detection.threshold=1.5",
                      "ir_liveness.min_pairs=0", "ir_liveness.min_pairs=4", "recognition.threshold=nan", "recognition.threshold=inf",
-                     "ai_antispoof.threshold=-0.1"):
+                     "ai_antispoof.threshold=-0.1", "fingerprint.timeout_ms=1999",
+                     "fingerprint.timeout_ms=30001"):
             self.assertIn("between", fails(pair), pair)
         self.assertFalse(os.path.exists(self.path))
 

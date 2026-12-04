@@ -22,6 +22,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import linux_hello_camera_common as common  # noqa: E402
+import linux_hello_camera_fingerprint as fingerprint  # noqa: E402
 
 APP_ID = "io.github.linux_hello_camera"
 VERSION = "0.9.1"
@@ -65,7 +66,9 @@ TEST_RESULTS = {
     "not_enrolled": ("No face added", "Add your face first."),
     "camera_unavailable": ("Camera unavailable", "Could not open the configured camera. Pick a camera on the Camera page."),
     "too_dark": ("Image too dark", "The camera image is too dark. Check that the IR light is on."),
+    "no_finger": ("Nothing recognised", "No face matched and nobody touched the fingerprint reader in time. Try again."),
 }
+FINGER_OK = ("Fingerprint recognised", "Linux Hello Camera identified your finger. Fingerprint unlock is working.")
 
 
 # ---------------------------------------------------------------- helpers
@@ -474,8 +477,8 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         status.add(self.master_row)
         page.add(status)
 
-        pam_group = Adw.PreferencesGroup(title="Use Face Unlock For",
-                                         description="You can always fall back to your password.")
+        self.pam_group = pam_group = Adw.PreferencesGroup(title="Use Face Unlock For",
+                                                          description="You can always fall back to your password.")
         self.pam_rows = {}
         for feature, candidates in PAM_FEATURES:
             services = tuple(s for s in candidates if pam_available(s))
@@ -513,9 +516,26 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.encryption_status = common.local_status(self.config)
         page.add(self.models_group)
 
+        # Fingers are fprintd's; the engine checks them next to the face when this is on
+        self.finger_group = Adw.PreferencesGroup(title="Fingerprint")
+        self.finger_add_btn = Gtk.Button(
+            child=Adw.ButtonContent(icon_name="list-add-symbolic", label="Add Finger"),
+            tooltip_text="Enrol a finger on the fingerprint reader", css_classes=["flat"])
+        self.finger_add_btn.connect("clicked", self._on_add_finger_clicked)
+        self.finger_group.set_header_suffix(self.finger_add_btn)
+        self.finger_row = Adw.SwitchRow(
+            title="Unlock with a fingerprint too",
+            subtitle="Touch the reader or look at the camera, whichever is quicker. Works wherever face unlock is on")
+        self.finger_row.connect("notify::active", self._on_finger_toggled)
+        self.finger_group.add(self.finger_row)
+        self.finger_rows = []
+        self.reader = None
+        self.fingers = []
+        page.add(self.finger_group)
+
         test_group = Adw.PreferencesGroup()
-        test_row = Adw.ActionRow(title="Test recognition",
-                                 subtitle="Look at the camera and check that it knows you")
+        self.test_row = test_row = Adw.ActionRow(title="Test recognition",
+                                                 subtitle="Look at the camera and check that it knows you")
         test_btn = Gtk.Button(label="Test", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
         test_btn.connect("clicked", self._on_test_clicked)
         test_row.add_suffix(test_btn)
@@ -630,6 +650,8 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self._spin(beh, "confirm.timeout_s", "Confirmation timeout",
                    "Seconds to wait for Continue before sudo or an admin prompt falls back to the password",
                    5, 60, 1, 0)
+        self._spin(beh, "fingerprint.timeout_ms", "Fingerprint timeout",
+                   "Seconds to wait for a finger before falling back to the password", 2, 30, 1, 0, factor=1000)
         page.add(beh)
 
         self.apply_banner = Adw.Banner(title="You have unsaved changes", button_label="Apply")
@@ -689,6 +711,11 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
             self.master_row.set_active(not disabled)
             self.confirm_row.set_active(common.get(self.config, "confirm.enabled") is True)
             self.confirm_row.set_sensitive(not disabled)
+            finger_on = common.get(self.config, "fingerprint.enabled") is True
+            self.finger_row.set_active(finger_on)
+            self.pam_group.set_title("Use Face and Fingerprint Unlock For" if finger_on else "Use Face Unlock For")
+            self.test_row.set_subtitle("Look at the camera or touch the fingerprint reader" if finger_on
+                                       else "Look at the camera and check that it knows you")
             for row, services, subtitle in self.pam_rows.values():
                 states = [pam_enabled(s) for s in services]
                 legacy = any(pam_has_module(old) for s in services for old in PAM_LEGACY.get(s, ())) or \
@@ -720,6 +747,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
             self._syncing = False
 
         self._refresh_faces()
+        self._refresh_fingers()
         self._refresh_cameras()
         self._update_banner()
 
@@ -842,6 +870,134 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
     def _add_model_row(self, row):
         self.models_group.add(row)
         self.model_rows.append(row)
+
+    # ------------------------------------------------ fingerprint
+
+    def _refresh_fingers(self):
+        for row in self.finger_rows:
+            self.finger_group.remove(row)
+        self.finger_rows = []
+        self.reader, problem = fingerprint.Reader.find()
+        self.fingers = []
+        finger_on = common.get(self.config, "fingerprint.enabled") is True
+        if self.reader is None:
+            self.finger_group.set_description(GLib.markup_escape_text(problem))
+            self.finger_add_btn.set_visible(False)
+            self.finger_row.set_sensitive(finger_on)  # it can still be turned off
+            return
+        self.finger_add_btn.set_visible(True)
+        self.finger_row.set_sensitive(True)
+        self.finger_group.set_description(GLib.markup_escape_text(
+            f"Fingers that can unlock the account “{USER}” on the {self.reader.name}. Kept by fprintd, "
+            "so they are the same as in your desktop's fingerprint settings."))
+        try:
+            self.fingers = self.reader.list_fingers(USER)
+        except GLib.Error as e:
+            self._add_finger_row(Adw.ActionRow(title="Fingers could not be read",
+                                               subtitle=GLib.markup_escape_text(fingerprint.error_text(e))))
+            return
+        if not self.fingers:
+            self._add_finger_row(Adw.ActionRow(title="No fingers yet",
+                                               subtitle="Add one to unlock with your fingerprint"))
+        for finger in self.fingers:
+            label = fingerprint.finger_label(finger)
+            row = Adw.ActionRow(title=label)
+            row.add_prefix(Gtk.Image(icon_name="fingerprint-symbolic"))
+            remove = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                                tooltip_text="Remove this finger", css_classes=["flat"])
+            remove.connect("clicked", self._on_remove_finger_clicked, finger, label)
+            row.add_suffix(remove)
+            self._add_finger_row(row)
+        self.finger_add_btn.set_sensitive(bool(fingerprint.free_fingers(self.fingers)))
+
+    def _add_finger_row(self, row):
+        self.finger_group.add(row)
+        self.finger_rows.append(row)
+
+    def _on_finger_toggled(self, row, _pspec):
+        if self._syncing:
+            return
+        on = row.get_active()
+        hint = "Fingerprint unlock turned on" if on else "Fingerprint unlock turned off"
+        if on and self.reader is not None and not self.fingers:
+            hint += ". Add a finger to use it"
+        self.run_helper(["set", f"fingerprint.enabled={'true' if on else 'false'}"], success=hint)
+
+    def _on_add_finger_clicked(self, _btn):
+        if self.reader is None:
+            return
+        choices = fingerprint.free_fingers(self.fingers)
+        if not choices:
+            return
+        dialog = Adw.AlertDialog(
+            heading="Add a Finger",
+            body="Choose the finger, then touch the reader with it again and again until it's done. "
+                 "fprintd asks for your password first.")
+        combo = Adw.ComboRow(title="Finger", model=Gtk.StringList.new([label for _n, label in choices]))
+        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
+        box.append(combo)
+        dialog.set_extra_child(box)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("add", "Start")
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("add")
+        dialog.connect("response", lambda _d, r: r == "add" and
+                       self._enroll_finger(*choices[combo.get_selected()]))
+        dialog.present(self)
+
+    def _enroll_finger(self, finger, label):
+        stages = self.reader.stages
+        bar = Gtk.LevelBar(min_value=0, max_value=stages, mode=Gtk.LevelBarMode.DISCRETE,
+                           width_request=240, halign=Gtk.Align.CENTER)
+        dialog = Adw.AlertDialog(heading=f"Adding {label}",
+                                 body="Waiting for your password, then touch the reader…")
+        dialog.set_extra_child(bar)
+        dialog.add_response("cancel", "Cancel")
+        dialog.set_close_response("cancel")
+        state = {"done": False}
+
+        def on_status(touches, message):
+            bar.set_value(min(touches, stages))
+            dialog.set_body(f"{message}. Touch {min(touches + 1, stages)} of {stages}.")
+
+        def on_done(error):
+            state["done"] = True
+            if error is None:
+                bar.set_value(stages)
+                dialog.set_heading("Finger Added")
+                dialog.set_body(f"Your {label.lower()} can now unlock the account."
+                                + ("" if common.get(self.config, "fingerprint.enabled") is True
+                                   else " Turn on “Unlock with a fingerprint too” to use it."))
+            else:
+                dialog.set_heading("Could Not Add the Finger")
+                dialog.set_body(error)
+            dialog.remove_response("cancel")
+            dialog.add_response("close", "Close")
+            dialog.set_close_response("close")
+            self._refresh_fingers()
+
+        enrollment = self.reader.enroll(finger, on_status, on_done)
+
+        def response(_d, r):
+            if r == "cancel" and not state["done"]:
+                enrollment.cancel()
+                self._refresh_fingers()
+        dialog.connect("response", response)
+        dialog.present(self)
+
+    def _on_remove_finger_clicked(self, _btn, finger, label):
+        dialog = Adw.AlertDialog(heading=f"Remove {label}?",
+                                 body="This finger will no longer unlock the account, here or in your desktop's "
+                                      "fingerprint settings. fprintd asks for your password first.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("remove", "Remove")
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def removed(error):
+            self.toast(f"{label} removed" if error is None else f"Could not remove the finger: {error}")
+            self._refresh_fingers()
+        dialog.connect("response", lambda _d, r: r == "remove" and self.reader.remove(finger, removed))
+        dialog.present(self)
 
     def _refresh_cameras(self):
         self.cameras = list_cameras()
@@ -1021,13 +1177,22 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         return "Could Not Add Face", known[1] if known else reason
 
     def _on_test_clicked(self, _btn):
+        finger_on = common.get(self.config, "fingerprint.enabled") is True
+
         def finished(code, output):
             for line in reversed(output.strip().splitlines()):
                 if line.startswith("{"):
                     try:
-                        result = json.loads(line).get("result")
-                    except ValueError:
+                        reply = json.loads(line)
+                        result = reply.get("result")
+                    except (ValueError, AttributeError):
                         break
+                    if result == "ok" and reply.get("method") == "fingerprint":
+                        return FINGER_OK
+                    finger = fingerprint.verify_result_text(reply.get("fingerprint")) if finger_on else None
+                    if result not in ("ok", "no_finger") and finger and result in TEST_RESULTS:
+                        title, text = TEST_RESULTS[result]
+                        return title, f"{text}\n\nFingerprint: {finger}"
                     if (result in ("liveness_failed", "no_face")
                             and common.get(self.config, "backlight.enabled") is True
                             and not any(e["kind"] == "colour" for e in self.faces["entries"])):
@@ -1038,7 +1203,13 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                         return TEST_RESULTS[result]
                     break
             return "Test failed", f"Unexpected answer (exit code {code})\n{output.strip()}"
-        self._run_with_progress("Testing Recognition", "Look at the camera…", ["test"], finished)
+        def retry(line):
+            left = fingerprint.retry_line(line)
+            return None if left is None else fingerprint.retry_text(left)
+
+        self._run_with_progress("Testing Recognition",
+                                "Look at the camera or touch the fingerprint reader…" if finger_on
+                                else "Look at the camera…", ["test"], finished, progress=retry)
 
     def _run_with_progress(self, heading, body, args, describe, progress=None):
         spinner = Adw.Spinner(width_request=48, height_request=48)

@@ -1,9 +1,11 @@
 #include <CLI/CLI.hpp>
+#include <memory>
 #include <string>
 
 #include "camera/v4l2_camera.h"
 #include "core/config.h"
 #include "daemon/daemon_main.h"
+#include "fingerprint/fingerprint.h"
 #include "store/systemd_creds.h"
 
 // The root daemon (DESIGN.md). Socket-activated by linux-hello-camerad.socket; `--socket PATH`
@@ -31,5 +33,6 @@ int main(int argc, char** argv) {
       [](const std::string& device, bool colour,
          std::string& error) -> std::unique_ptr<lhc::FrameSource> {
         return lhc::V4l2Camera::open(device, error, colour);
-      });
+      },
+      std::make_shared<lhc::FprintdVerifier>());
 }

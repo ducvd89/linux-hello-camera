@@ -101,13 +101,13 @@ command -v pacman >/dev/null || die "this script is for Arch-based distributions
 
 bold "Linux Hello Camera installer"
 info "This will build and install Linux Hello Camera from $REPO_DIR."
-info "The build downloads ONNX Runtime and the face models, so it needs internet."
+info "The build downloads the face models and a few small libraries, so it needs internet."
 info "Nothing is added to PAM yet. You choose that in the app afterwards."
 confirm "Continue?" || exit 0
 
 bold "Installing build tools and dependencies"
 sudo pacman -S --needed --noconfirm base-devel git cmake ninja v4l-utils python-yaml \
-	python python-gobject gtk4 libadwaita polkit ffmpeg libjpeg-turbo pam
+	python python-gobject gtk4 libadwaita polkit ffmpeg libjpeg-turbo pam onnxruntime-cpu
 
 mkdir -p "$WORK_DIR"
 
