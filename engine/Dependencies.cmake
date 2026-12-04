@@ -65,6 +65,7 @@ FetchContent_Declare(
     yaml-cpp
     GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
     GIT_TAG        yaml-cpp-0.9.0
+    GIT_SHALLOW    TRUE  # a release tag: no need for the whole history
 )
 FetchContent_MakeAvailable(yaml-cpp)
 
@@ -73,6 +74,7 @@ FetchContent_Declare(
     spdlog
     GIT_REPOSITORY https://github.com/gabime/spdlog.git
     GIT_TAG v1.13.0
+    GIT_SHALLOW    TRUE  # a release tag: no need for the whole history
 )
 FetchContent_MakeAvailable(spdlog)
 
@@ -81,6 +83,7 @@ FetchContent_Declare(
     cli11
     GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
     GIT_TAG        v2.4.2
+    GIT_SHALLOW    TRUE  # a release tag: no need for the whole history
 )
 set(CLI11_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CLI11_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
