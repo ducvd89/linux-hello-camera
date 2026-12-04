@@ -146,15 +146,30 @@ class EnableDisable(PamCase):
         self.write("kde", KDE)
         run("pam-enable", "kde-fingerprint")
         lines = self.code_lines("kde-fingerprint")
-        gate = next(i for i, l in enumerate(lines) if "input-gate" in l)
         module = next(i for i, l in enumerate(lines) if "pam_linux_hello_camera.so" in l)
         fprint = next(i for i, l in enumerate(lines) if "pam_fprintd.so" in l)
         faillock = next(i for i, l in enumerate(lines) if "pam_faillock.so" in l)
-        self.assertLess(faillock, gate)
-        self.assertEqual(module, gate + 1)
+        self.assertLess(faillock, module)
         self.assertEqual(fprint, module + 1)
-        # The gate must refuse (requisite), so the face check can't run without a key press
-        self.assertRegex(lines[gate], r"^auth\s+requisite\s+pam_exec\.so quiet quiet_log /usr/lib/linux-hello-camera/input-gate\s")
+        # Lock-screen mode: the module listens for a finger and runs input-gate itself before
+        # the face, so there is no separate gate line any more
+        self.assertRegex(lines[module], r"^auth\s+sufficient\s+pam_linux_hello_camera\.so lock_screen\s+# linux-hello-camera$")
+        self.assertFalse(any("input-gate" in l for l in lines))
+
+    def test_refresh_replaces_the_old_gate_line(self):
+        self.write("kde-fingerprint", KDE_FINGERPRINT)
+        self.write("kde", KDE)
+        run("pam-enable", "kde-fingerprint")
+        # What 0.10.0 wrote: a gate line in front of a plain module line
+        old = [l.replace("pam_linux_hello_camera.so lock_screen", "pam_linux_hello_camera.so")
+               for l in self.lines("kde-fingerprint")]
+        at = next(i for i, l in enumerate(old) if "pam_linux_hello_camera.so" in l)
+        old.insert(at, "auth       requisite    pam_exec.so quiet quiet_log /usr/lib/linux-hello-camera/input-gate   # linux-hello-camera")
+        self.write("kde-fingerprint", "\n".join(old) + "\n")
+        run("pam-refresh")
+        lines = self.code_lines("kde-fingerprint")
+        self.assertFalse(any("input-gate" in l for l in lines))
+        self.assertEqual(sum("pam_linux_hello_camera.so lock_screen" in l for l in lines), 1)
 
     def test_lock_screen_release_line_is_last_auth_line_in_kde(self):
         self.write("kde-fingerprint", KDE_FINGERPRINT)
@@ -293,12 +308,12 @@ class Refresh(PamCase):
         run("pam-refresh")
         self.assertEqual(self.read("sudo").count("confirm-broker"), 2)
 
-    def test_refresh_repairs_a_lock_screen_that_lost_its_gate(self):
+    def test_refresh_repairs_a_lock_screen_that_lost_its_release_line(self):
         self.enable_all()
-        text = "".join(l for l in self.read("kde-fingerprint").splitlines(True) if "input-gate" not in l)
-        self.write("kde-fingerprint", text)
+        text = "".join(l for l in self.read("kde").splitlines(True) if "input-gate" not in l)
+        self.write("kde", text)
         run("pam-refresh")
-        self.assertEqual(self.read("kde-fingerprint").count("input-gate"), 1)
+        self.assertEqual(self.read("kde-fingerprint").count("lock_screen"), 1)
         self.assertEqual(self.read("kde").count("input-gate --release"), 1)
 
     def test_refresh_brings_old_lines_up_to_date(self):

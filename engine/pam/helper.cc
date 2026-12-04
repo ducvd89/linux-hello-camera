@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
   std::string username, service;
   bool remote = false;
   int report_fd = -1;
+  bool lock_screen = false;
   auto auth_cmd = app.add_subcommand("auth", "Authenticate a user (run by the PAM module)");
   auth_cmd->add_option("--username,-u", username, "User to authenticate")->required();
   auth_cmd->add_option("--service,-s", service, "PAM service name");
@@ -83,6 +84,8 @@ int main(int argc, char** argv) {
       ->add_option("--report-fd", report_fd,
                    "Pipe from the PAM module for messages to show (fingerprint misses)")
       ->check(CLI::Range(3, 1023));
+  auth_cmd->add_flag("--lock-screen", lock_screen,
+                     "Plasma lock screen: finger all the time, face after a key press");
 
   std::string test_user;
   auto test_cmd = app.add_subcommand("test", "Try a face match and print the result as JSON");
@@ -177,7 +180,7 @@ int main(int argc, char** argv) {
         fcntl(report_fd, F_SETFD, FD_CLOEXEC);  // not for the confirm hook
       }
     }
-    return lhc::runAuthCommand(context, username, service, remote, report_fd);
+    return lhc::runAuthCommand(context, username, service, remote, report_fd, lock_screen);
   }
   if (app.got_subcommand(test_cmd)) {
     return lhc::runTestCommand(context, test_user);

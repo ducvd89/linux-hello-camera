@@ -67,13 +67,13 @@ json reportReply(const AuthReport& r, const char* result) {
 
 }  // namespace
 
-json Engine::handle(const Request& request, const Emit& emit) {
+json Engine::handle(const Request& request, const Emit& emit, const ClientGone& gone) {
   try {
     switch (request.cmd) {
       case Cmd::kAuth:
-        return verify(request, true, emit);
+        return verify(request, true, emit, gone);
       case Cmd::kTest:
-        return verify(request, false, emit);
+        return verify(request, false, emit, gone);
       case Cmd::kEnroll:
         return enroll(request, emit);
       case Cmd::kList:
@@ -154,7 +154,8 @@ bool Engine::ensureModels(const Config& config, std::string& error) {
   return true;
 }
 
-json Engine::verify(const Request& request, bool is_auth, const Emit& emit) {
+json Engine::verify(const Request& request, bool is_auth, const Emit& emit,
+                    const ClientGone& gone) {
   const std::string& user = request.username;
   const std::string service = request.service.empty() ? "-" : request.service;
 
@@ -190,7 +191,10 @@ json Engine::verify(const Request& request, bool is_auth, const Emit& emit) {
   // The face takes part unless something rules it out; `face_off` is then what `test` reports.
   std::string face_off, face_off_detail;
   std::vector<std::vector<float>> enrolled, colour_enrolled;
-  if (config.camera.empty()) {
+  if (request.only == "finger") {
+    face_off = "not_enrolled";
+    face_off_detail = "finger only";
+  } else if (config.camera.empty()) {
     face_off = "camera_unavailable";
     face_off_detail = "no camera configured";
   } else {
@@ -216,22 +220,32 @@ json Engine::verify(const Request& request, bool is_auth, const Emit& emit) {
   }
   const bool face_on = face_off.empty();
   // Whether the user has fingers enrolled is fprintd's to say, so the finger is tried when on.
-  const bool finger_on = config.fingerprint.enabled && fingerprint_ != nullptr;
+  const bool finger_on =
+      config.fingerprint.enabled && fingerprint_ != nullptr && request.only != "face";
+  if (request.only == "finger" && !finger_on) {
+    return refuse("not_enrolled", "fingerprint is off");
+  }
   if (!face_on && !finger_on) {
     return refuse(face_off.c_str(), face_off_detail);
   }
 
-  SessionGate::Lock session = gate_.acquire(options_.busy_wait);
-  if (!session) {
-    spdlog::info("user={} service={} busy", user, service);
-    return json{{"result", "busy"}};
+  // The gate is for the camera and the models; a finger alone doesn't need it, so the lock
+  // screen can listen for a finger while a face check runs next to it.
+  SessionGate::Lock session;
+  if (face_on) {
+    session = gate_.acquire(options_.busy_wait);
+    if (!session) {
+      spdlog::info("user={} service={} busy", user, service);
+      return json{{"result", "busy"}};
+    }
   }
   const auto start = Clock::now();
 
   // Face and finger at the same time: whichever matches first stops the other.
   FingerResult finger = FingerResult::kNotEnrolled;
   std::string finger_detail;
-  std::atomic<bool> finger_matched{false}, stop_finger{false};
+  std::atomic<bool> finger_matched{false}, finger_done{false}, stop_finger{false};
+  auto client_gone = [&] { return gone && gone(); };
   struct FingerThread {
     std::thread thread;
     std::atomic<bool>& stop;
@@ -243,7 +257,8 @@ json Engine::verify(const Request& request, bool is_auth, const Emit& emit) {
     }
   } finger_thread{std::thread(), stop_finger};
   if (finger_on) {
-    const auto finger_deadline = start + std::chrono::milliseconds(config.fingerprint.timeout_ms);
+    const int finger_ms = request.finger_ms != 0 ? request.finger_ms : config.fingerprint.timeout_ms;
+    const auto finger_deadline = start + std::chrono::milliseconds(finger_ms);
     finger_thread.thread = std::thread([&] {
       // A miss with reads left: the client says "try again" (only this thread emits meanwhile).
       const FingerRetry on_retry = [&](int tries_left) {
@@ -254,16 +269,23 @@ json Engine::verify(const Request& request, bool is_auth, const Emit& emit) {
                     {"tries_left", tries_left}});
         }
       };
-      finger = fingerprint_->verify(user, finger_deadline, stop_finger, finger_detail, on_retry);
+      // The reader is waiting: the client asks the user to touch it (and to look, with a face).
+      const FingerReady on_ready = [&] {
+        if (emit) {
+          emit(json{{"progress", "fingerprint"}, {"fingerprint", "ready"}, {"face", face_on}});
+        }
+      };
+      finger = fingerprint_->verify(user, finger_deadline, stop_finger, finger_detail, on_retry,
+                                    on_ready);
       finger_matched = finger == FingerResult::kMatch;
+      finger_done = true;
     });
   }
 
   AuthReport report;
   if (face_on) {
     report = checkFace(config, enrolled, colour_enrolled, start,
-                       finger_on ? std::function<bool()>([&] { return finger_matched.load(); })
-                                 : std::function<bool()>());
+                       [&] { return finger_matched.load() || client_gone(); });
     if (report.verdict == Verdict::kOk) {
       stop_finger = true;
     }
@@ -271,7 +293,15 @@ json Engine::verify(const Request& request, bool is_auth, const Emit& emit) {
     report.detail = face_off_detail;
   }
   if (finger_thread.thread.joinable()) {
-    finger_thread.thread.join();  // a finger can still come after the face gave up
+    // A finger can still come after the face gave up, unless the client has gone.
+    while (!finger_done) {
+      if (client_gone()) {
+        stop_finger = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    finger_thread.thread.join();
   }
   report.elapsed_ms = static_cast<int>(
       std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());

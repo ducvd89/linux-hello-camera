@@ -49,8 +49,10 @@ def start():
     except KeyError:
         return 0
     # The engine skips users without enrolled faces, so a dialog would only flash and then
-    # say "Couldn't recognise you" before the password prompt
-    if not common.has_faces(user.pw_name):
+    # say "Couldn't recognise you" before the password prompt. A finger can approve too when
+    # fingerprint unlock is on (whether fingers are enrolled is fprintd's to say).
+    face = common.has_faces(user.pw_name)
+    if not face and common.get(common.load_config(), "fingerprint.enabled") is not True:
         return 0
     env = common.desktop_env(user)
     if env is None:
@@ -75,7 +77,7 @@ def start():
     for fd in (0, 1, 2):
         os.dup2(devnull, fd)
     try:
-        broker(server, pam_pid, kind, detail, user, env, timeout)
+        broker(server, pam_pid, kind, detail, user, env, timeout, face)
     finally:
         os._exit(0)
 
@@ -99,9 +101,12 @@ def read_line(conn):
     return data.decode(errors="replace").strip()
 
 
-def broker(server, pam_pid, kind, detail, user, env, timeout):
+def broker(server, pam_pid, kind, detail, user, env, timeout, face=True):
     path = common.socket_path(pam_pid)
-    dialog = subprocess.Popen([common.DIALOG, "--kind", kind, "--detail", detail, "--timeout", str(timeout), "--wait"],
+    args = [common.DIALOG, "--kind", kind, "--detail", detail, "--timeout", str(timeout), "--wait"]
+    if not face:
+        args.append("--no-face")  # only the finger can approve: don't ask to look at the camera
+    dialog = subprocess.Popen(args,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env, **common.as_user(user))
     answer = None      # "continue" or "cancel" once the dialog has one

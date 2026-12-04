@@ -33,6 +33,9 @@ inline bool fingerAttempted(FingerResult result) {
 // are left (DESIGN.md "Fingerprint"). Runs on the checking thread.
 using FingerRetry = std::function<void(int tries_left)>;
 
+// Told once, when the reader is waiting for a finger (so the user can be asked to touch it).
+using FingerReady = std::function<void()>;
+
 // Checks a user's finger. The daemon runs it on its own thread next to the face check, so it must
 // return soon after `stop` turns true, and by `deadline` at the latest.
 class FingerprintVerifier {
@@ -41,7 +44,8 @@ class FingerprintVerifier {
   virtual FingerResult verify(const std::string& username,
                               std::chrono::steady_clock::time_point deadline,
                               const std::atomic<bool>& stop, std::string& detail,
-                              const FingerRetry& on_retry = {}) = 0;
+                              const FingerRetry& on_retry = {},
+                              const FingerReady& on_ready = {}) = 0;
 };
 
 // The real one: fprintd over the system D-Bus (net.reactivated.Fprint), the same service
@@ -50,7 +54,7 @@ class FprintdVerifier : public FingerprintVerifier {
  public:
   FingerResult verify(const std::string& username, std::chrono::steady_clock::time_point deadline,
                       const std::atomic<bool>& stop, std::string& detail,
-                      const FingerRetry& on_retry = {}) override;
+                      const FingerRetry& on_retry = {}, const FingerReady& on_ready = {}) override;
 };
 
 }  // namespace lhc

@@ -6,6 +6,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -71,7 +72,8 @@ bool sendAll(int fd, const std::string& data, Clock::time_point deadline) {
 }  // namespace
 
 CallResult callDaemon(const ClientContext& context, const Request& request, int read_timeout_ms,
-                      const std::function<void(const nlohmann::json&)>& on_progress) {
+                      const std::function<void(const nlohmann::json&)>& on_progress,
+                      const std::atomic<bool>* cancel) {
   CallResult result;
   const int fd =
       connectTo(context.socket_path, Clock::now() + std::chrono::milliseconds(kConnectTimeoutMs));
@@ -111,8 +113,17 @@ CallResult callDaemon(const ClientContext& context, const Request& request, int 
       return result;
     }
 
+    if (cancel != nullptr && cancel->load()) {
+      result.error = "cancelled";
+      break;
+    }
     pollfd p{fd, POLLIN, 0};
-    const int ready = poll(&p, 1, msUntil(deadline));
+    // With a cancel flag, look at it at least every 100 ms.
+    const int wait = cancel != nullptr ? std::min(msUntil(deadline), 100) : msUntil(deadline);
+    const int ready = poll(&p, 1, wait);
+    if (ready == 0 && cancel != nullptr && msUntil(deadline) > 0) {
+      continue;
+    }
     if (ready == 0) {
       result.error = "daemon did not answer in time";
       break;

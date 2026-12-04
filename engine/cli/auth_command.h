@@ -18,11 +18,17 @@ inline constexpr int kExitIgnore = 2;
 // cannot be reached or is busy is "ignore".
 //
 // A finger that didn't match is reported while the check goes on: as a line on `report_fd` (the
-// PAM module's pipe, -1 for none): "finger_retry N" when the reader waits for another touch with
+// PAM module's pipe, -1 for none): "finger_ready" (or "finger_ready face" when the face is looked
+// for too) once the reader waits for a touch, "finger_retry N" when the reader waits for another touch with
 // N reads left, "finger_failed" when the last one missed; and as "retry N" to confirm-broker's
 // dialog, if one is open (DESIGN.md "Fingerprint").
+//
+// `lock_screen` (the Plasma lock screen's kde-fingerprint service): listen for a finger all the
+// time and scan the face after each key press or click (input-gate), until one matches or the
+// lock screen is unlocked another way.
 int runAuthCommand(const ClientContext& context, const std::string& username,
-                   const std::string& service, bool remote, int report_fd = -1);
+                   const std::string& service, bool remote, int report_fd = -1,
+                   bool lock_screen = false);
 
 // True while a `pkexec <settings_helper> ...` process waits under `proc_root`: the app is asking
 // for admin rights. Face unlock then steps aside so changing face unlock itself always takes the

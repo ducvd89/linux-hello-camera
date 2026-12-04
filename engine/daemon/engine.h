@@ -26,6 +26,9 @@ using CameraOpener = std::function<std::unique_ptr<FrameSource>(const std::strin
 // Sends one reply line to the client; false once the client has gone away.
 using Emit = std::function<bool(const nlohmann::json&)>;
 
+// True once the client has hung up: a long check stops then (and lets go of the reader).
+using ClientGone = std::function<bool()>;
+
 struct EngineOptions {
   std::string config_path;
   std::string models_dir;
@@ -48,7 +51,7 @@ class Engine {
         fingerprint_(std::move(fingerprint)) {}
 
   // Handles a request, emitting progress lines through `emit`, and returns the final reply.
-  nlohmann::json handle(const Request& request, const Emit& emit);
+  nlohmann::json handle(const Request& request, const Emit& emit, const ClientGone& gone = {});
 
   // Converts every user's template to the effective storage mode (on startup).
   void reconcileAll();
@@ -57,8 +60,10 @@ class Engine {
 
  private:
   // `emit` gets a progress line for each finger that didn't match while another touch is awaited.
-  nlohmann::json verify(const Request& request, bool is_auth, const Emit& emit);
-  // The face half of verify, on the caller's thread; `cancelled` says the finger already matched.
+  nlohmann::json verify(const Request& request, bool is_auth, const Emit& emit,
+                        const ClientGone& gone);
+  // The face half of verify, on the caller's thread; `cancelled` says the finger already matched
+  // (or the client went away).
   AuthReport checkFace(const Config& config, const std::vector<std::vector<float>>& enrolled,
                        const std::vector<std::vector<float>>& colour_enrolled,
                        std::chrono::steady_clock::time_point start,

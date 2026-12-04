@@ -85,8 +85,8 @@ bool parseRequest(const std::string& line, Request& out, std::string& error) {
 
   if (!optionalString(doc, "username", r.username) || !optionalString(doc, "service", r.service) ||
       !optionalString(doc, "id", r.id) || !optionalString(doc, "face", r.face) ||
-      !optionalString(doc, "name", r.name) ||
-      !optionalString(doc, "value", r.value)) {
+      !optionalString(doc, "name", r.name) || !optionalString(doc, "value", r.value) ||
+      !optionalString(doc, "only", r.only)) {
     error = "malformed request";
     return false;
   }
@@ -103,6 +103,21 @@ bool parseRequest(const std::string& line, Request& out, std::string& error) {
       return false;
     }
     r.count = doc["count"].get<int>();
+  }
+  if (doc.contains("finger_ms")) {
+    if (!doc["finger_ms"].is_number_integer()) {
+      error = "malformed request";
+      return false;
+    }
+    r.finger_ms = doc["finger_ms"].get<int>();
+  }
+  if (!r.only.empty() && r.only != "face" && r.only != "finger") {
+    error = "bad only";
+    return false;
+  }
+  if (r.finger_ms != 0 && (r.finger_ms < kMinFingerMs || r.finger_ms > kMaxFingerMs)) {
+    error = "bad finger_ms";
+    return false;
   }
 
   if (needsUsername(r.cmd) && !validUsername(r.username)) {
@@ -147,6 +162,12 @@ std::string requestToJson(const Request& request) {
     case Cmd::kAuth:
       doc["service"] = request.service;
       doc["remote"] = request.remote;
+      if (!request.only.empty()) {
+        doc["only"] = request.only;
+      }
+      if (request.finger_ms != 0) {
+        doc["finger_ms"] = request.finger_ms;
+      }
       break;
     case Cmd::kEnroll:
       doc["count"] = request.count;

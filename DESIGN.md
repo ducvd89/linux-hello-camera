@@ -209,6 +209,12 @@ until `fingerprint.timeout_ms` or until the face matched. A finger that doesn't 
 reads in one check (like pam_fprintd's max-tries). Then `VerifyStop` and `Release`, however it ended.
 The face check asks between frames (at least every 100 ms) whether the finger matched.
 
+Once fprintd waits for a touch the daemon sends
+`{"progress":"fingerprint","fingerprint":"ready","face":BOOL}`; `auth` passes it to the PAM module
+as `finger_ready` (or `finger_ready face`), which shows "Touch the fingerprint reader." (or "Look
+at the camera or touch the fingerprint reader."). The confirm broker opens its dialog for a user
+without a face too when fingerprint unlock is on, asking only for the finger (`--no-face`).
+
 A miss with reads left is sent to the client at once, before the reply, as
 `{"progress":"fingerprint","fingerprint":"no_match","tries_left":N}`, so the user hears "try
 again" while the reader waits for the next touch. `auth` passes it on two ways:
@@ -221,6 +227,20 @@ again" while the reader waits for the next touch. `auth` passes it on two ways:
 
 `test` prints `RETRY fingerprint N` lines before its JSON answer; settings-helper passes them on
 and the app's test dialog shows them.
+
+`auth` and `test` take `"only":"face"` or `"only":"finger"` to check just one, and
+`"finger_ms"` (1000..120000) to give the finger longer than `fingerprint.timeout_ms`. A finger
+alone doesn't take the camera gate, so it can run next to a face check. A check stops when its
+client hangs up (the daemon polls the socket), which lets go of the reader.
+
+On the Plasma lock screen (`lock_screen` on the module line, `--lock-screen` to the helper) the
+helper listens for a finger all the time, in rounds of 60 s (`only: finger`), and runs
+`input-gate` before each face scan (`only: face`): the face still waits for a key press or click,
+and the next key press after a failed scan tries again. The first match unlocks; the helper hangs
+up on the other request. It ends when the gate reports the password was used (`--release` from
+`kde`) or the lock screen's worker goes away. Fingerprint misses go to the lock screen as PAM info
+messages. Without enrolled fingers or with the fingerprint switch off it is the old behaviour: one
+gate, then the face.
 
 The finger's result is the reply's `"fingerprint"`: `match`, `no_match`, `no_finger` (nobody
 touched the reader in time), `cancelled` (the face matched first), and the ones that mean the
@@ -252,9 +272,8 @@ so the broker can create its socket inside polkit's sandbox; the agent no longer
 auth optional   pam_exec.so seteuid quiet quiet_log /usr/lib/linux-hello-camera/confirm-broker start
 auth sufficient pam_linux_hello_camera.so
 auth optional   pam_exec.so seteuid quiet quiet_log /usr/lib/linux-hello-camera/confirm-broker failed
-# kde-fingerprint (Plasma lock screen), plus a --release line at the end of auth in kde
-auth requisite  pam_exec.so quiet quiet_log /usr/lib/linux-hello-camera/input-gate
-auth sufficient pam_linux_hello_camera.so
+# kde-fingerprint (Plasma lock screen), plus an input-gate --release line at the end of auth in kde
+auth sufficient pam_linux_hello_camera.so lock_screen
 # gdm-password, sddm, plasmalogin
 auth sufficient pam_linux_hello_camera.so
 ```

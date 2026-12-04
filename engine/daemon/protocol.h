@@ -29,6 +29,8 @@ struct Request {
   std::string name;     // enroll (a new face), rename: what the user calls the face
   std::string value;    // set-encryption: on | off | auto
   bool remote = false;  // auth: the PAM caller reported a remote session
+  std::string only;     // auth, test: "face" or "finger" to check just that one; "" both
+  int finger_ms = 0;    // auth, test: how long the finger may take instead of the config's
   int count = 5;        // enroll
 };
 
@@ -36,6 +38,10 @@ struct Request {
 inline constexpr size_t kMaxRequestBytes = 4096;
 
 inline constexpr int kMaxEnrollCount = 20;
+
+// Range of a request's finger_ms (the Plasma lock screen listens for a finger in long rounds).
+inline constexpr int kMinFingerMs = 1000;
+inline constexpr int kMaxFingerMs = 120000;
 
 // Longest face name, in bytes.
 inline constexpr size_t kMaxFaceNameBytes = 128;

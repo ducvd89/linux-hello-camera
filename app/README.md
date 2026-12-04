@@ -99,23 +99,25 @@ faillock checks and before `pam_fprintd.so`, so a fingerprint reader still works
 isn't recognised. If the face check fails and there's no fingerprint reader, Plasma won't retry
 until the next time the screen locks.
 
-**Waiting for a key press or click:** Plasma starts that background check on the first mouse
-movement, even right after you lock the screen, so the camera would see you and unlock again.
-So in `kde-fingerprint` the face check sits behind [`input-gate`](input-gate), which reads
-`/dev/input` and only lets the scan start after a key press, mouse button or touchpad tap.
-Mouse movement and fingers resting on the touchpad don't count, and input during the first
-2 seconds after locking is ignored.
+**Waiting for a key press or click:** Plasma starts that background check as soon as the screen
+locks, so the camera would see you and unlock again right away. So the face scan waits for
+[`input-gate`](input-gate), which reads `/dev/input` and only lets it start after a key press,
+mouse button or touchpad tap. Mouse movement and fingers resting on the touchpad don't count, and
+input during the first 2 seconds after locking is ignored. The module line carries `lock_screen`,
+and the helper runs the gate itself:
 
 ```
-auth       requisite    pam_exec.so quiet quiet_log /usr/lib/linux-hello-camera/input-gate   # linux-hello-camera
-auth       sufficient   pam_linux_hello_camera.so   # linux-hello-camera
+auth       sufficient   pam_linux_hello_camera.so lock_screen   # linux-hello-camera
 ```
+
+With *Unlock with a fingerprint too* on, the finger doesn't wait for the gate: the reader listens
+from the moment the screen locks, and a matching finger unlocks it. A face scan that doesn't
+match is tried again at the next key press, while the finger keeps listening.
 
 If you unlock with your password while the gate is still waiting, a line at the end of `auth` in
 `/etc/pam.d/kde` (`input-gate --release`) stops it, so the lock screen can close straight
-away. The gate is `requisite`: if it fails or is missing, the face check fails and nothing
-is skipped. It needs your account to be in the `input` group; without it, the gate lets the
-scan start straight away and the app shows a note on the switch.
+away, and the reader is let go. The gate needs your account to be in the `input` group; without
+it, the gate lets the scan start straight away and the app shows a note on the switch.
 
 ## Fingerprint
 
@@ -127,8 +129,9 @@ helper; the engine then checks the finger next to the face in every service that
 (see *Fingerprint* in [DESIGN.md](../DESIGN.md)). No PAM lines change: the same
 `pam_linux_hello_camera.so` line covers both.
 
-KDE's `kde-fingerprint` service already runs `pam_fprintd.so` after our line, so on the Plasma
-lock screen a finger still works after the face check has given up. GNOME runs its own
+On the Plasma lock screen the finger is listened for all the time (see above). KDE's
+`kde-fingerprint` service also runs `pam_fprintd.so` after our line, which takes over when the
+fingerprint switch is off. GNOME runs its own
 `gdm-fingerprint` service next to `gdm-password`; whichever claims the reader first uses it, and
 the other treats the reader as busy (the password still works).
 

@@ -221,7 +221,12 @@ void Server::serve(int fd) {
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof(none));
 
   const nlohmann::json reply = engine_.handle(
-      request, [fd](const nlohmann::json& line_json) { return writeAll(fd, toLine(line_json)); });
+      request, [fd](const nlohmann::json& line_json) { return writeAll(fd, toLine(line_json)); },
+      [fd] {
+        // The client hung up (the lock screen was unlocked another way, the helper was killed).
+        pollfd p{fd, POLLRDHUP, 0};
+        return poll(&p, 1, 0) > 0 && (p.revents & (POLLRDHUP | POLLHUP | POLLERR)) != 0;
+      });
   writeAll(fd, toLine(reply));
 }
 

@@ -23,6 +23,7 @@ class Start(unittest.TestCase):
             mock.patch.object(common, "TEMPLATES_DIR", self.templates),
             mock.patch.object(common, "confirm_enabled", return_value=True),
             mock.patch.object(common, "confirm_timeout", return_value=15),
+            mock.patch.object(common, "load_config", side_effect=lambda path=None: self.config),
             mock.patch.object(broker.os, "geteuid", return_value=0),
             mock.patch.object(broker.pwd, "getpwnam", return_value=mock.Mock(pw_name="someone")),
             mock.patch.dict(os.environ, ENV),
@@ -30,6 +31,7 @@ class Start(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+        self.config = common.merge(common.DEFAULTS, {})
         # Stops start() right after the faces check if it gets that far
         self.desktop = mock.patch.object(common, "desktop_env", return_value=None)
         self.desktop_mock = self.desktop.start()
@@ -56,6 +58,11 @@ class Start(unittest.TestCase):
     def test_user_without_a_template_gets_nothing(self):
         self.assertEqual(broker.start(), 0)
         self.desktop_mock.assert_not_called()
+
+    def test_fingerprint_unlock_shows_the_dialog_without_a_face(self):
+        self.config["fingerprint"]["enabled"] = True
+        self.assertEqual(broker.start(), 0)
+        self.desktop_mock.assert_called_once()
 
     def test_other_files_do_not_count(self):
         open(os.path.join(self.templates, "someone.txt"), "w").close()

@@ -1,6 +1,8 @@
 #include "cli/auth_command.h"
 
 #include <dirent.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -12,6 +14,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -123,6 +127,177 @@ int ignore(const std::string& username, const std::string& reason) {
   return kExitIgnore;
 }
 
+// One round of listening for a finger on the lock screen; then the next round starts.
+constexpr int kListenRoundMs = 60000;
+
+// Sleeps up to `ms`, waking early once `done` is set.
+void nap(const std::atomic<bool>& done, int ms) {
+  for (int waited = 0; waited < ms && !done; waited += 100) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
+
+// The Plasma lock screen (kde-fingerprint, which Plasma starts as soon as the screen locks): the
+// finger is listened for all the time, the face only after a key press or click (input-gate, so
+// the screen doesn't unlock right after locking while you're still sitting there). The first
+// match unlocks. Ends when the gate says the password was used (or the lock screen went away),
+// or when neither can do anything.
+int lockScreenAuth(const ClientContext& context, const Config& config, const Request& base,
+                   int report_fd) {
+  const std::string& user = base.username;
+  const pid_t parent = getppid();
+  std::atomic<bool> done{false}, matched{false}, listening{false};
+  std::mutex gate_mutex;  // guards gate_pid against the gate being reaped while it is killed
+  pid_t gate_pid = 0;
+
+  auto finish = [&](bool ok) {
+    if (ok) {
+      matched = true;
+    }
+    done = true;
+    std::lock_guard<std::mutex> lock(gate_mutex);
+    if (gate_pid > 0) {
+      kill(gate_pid, SIGTERM);
+    }
+  };
+
+  std::thread finger;
+  if (config.fingerprint.enabled) {
+    listening = true;
+    finger = std::thread([&] {
+      Request r = base;
+      r.only = "finger";
+      r.finger_ms = kListenRoundMs;
+      bool told = false;  // "touch the reader" once, not every round
+      const auto on_progress = [&](const nlohmann::json& progress) {
+        if (progress.value("fingerprint", "") == "ready" && !told) {
+          told = true;
+          writeLine(report_fd, "finger_ready");
+        }
+        if (progress.value("fingerprint", "") == "no_match") {
+          writeLine(report_fd, "finger_retry " + std::to_string(progress.value("tries_left", 0)));
+        }
+      };
+      while (!done) {
+        const CallResult call = callDaemon(context, r, kListenRoundMs + 25000, on_progress, &done);
+        if (done) {
+          break;
+        }
+        if (call.status != CallStatus::kOk) {
+          spdlog::info("user={} service={} fingerprint: {}", user, base.service, call.error);
+          nap(done, 2000);  // the daemon restarting, say
+          continue;
+        }
+        const std::string result = call.reply.value("result", "");
+        const std::string finger_result = call.reply.value("fingerprint", "");
+        if (result == "ok") {
+          spdlog::info("user={} service={} result=ok method=fingerprint", user, base.service);
+          finish(true);
+          break;
+        }
+        if (result == "not_recognised") {
+          spdlog::info("user={} service={} result=not_recognised method=fingerprint", user,
+                       base.service);
+          writeLine(report_fd, "finger_failed");
+          continue;
+        }
+        if (result == "no_finger") {
+          continue;  // nobody touched it this round
+        }
+        if (finger_result == "busy" || finger_result == "error" || result == "busy") {
+          nap(done, 2000);  // another program has the reader for a moment
+          continue;
+        }
+        // Not enrolled, no reader, switched off, too many failed attempts: stop listening.
+        spdlog::info("user={} service={} stopped listening for a finger: {}", user, base.service,
+                     call.reply.value("detail", finger_result.empty() ? result : finger_result));
+        break;
+      }
+      listening = false;
+    });
+  }
+
+  // Waits for the gate (or the end) and returns its exit status, or -1.
+  auto waitForGate = [&]() -> int {
+    pid_t pid = fork();
+    if (pid == 0) {
+      execl(context.input_gate.c_str(), "input-gate", static_cast<char*>(nullptr));
+      _exit(0);  // no gate: scan straight away, as without input-gate
+    }
+    if (pid < 0) {
+      return -1;
+    }
+    {
+      std::lock_guard<std::mutex> lock(gate_mutex);
+      gate_pid = pid;
+    }
+    int status = 0;
+    std::unique_lock<std::mutex> lock(gate_mutex);
+    for (;;) {
+      const pid_t r = waitpid(pid, &status, WNOHANG);
+      if (r == pid || (r < 0 && errno != EINTR)) {
+        gate_pid = 0;
+        break;
+      }
+      if (getppid() != parent) {  // the lock screen's worker is gone
+        kill(pid, SIGTERM);
+      }
+      lock.unlock();
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      lock.lock();
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  };
+
+  bool face_available = true;
+  while (!done) {
+    if (!face_available) {
+      // Only the finger can unlock now: wait for it, or for the lock screen to go away.
+      if (!listening || getppid() != parent) {
+        finish(false);
+        break;
+      }
+      nap(done, 200);
+      continue;
+    }
+    const auto gate_start = std::chrono::steady_clock::now();
+    const int gate = waitForGate();
+    if (done) {
+      break;
+    }
+    if (gate != 0) {  // unlocked with the password, or the lock screen went away
+      finish(false);
+      break;
+    }
+    Request r = base;
+    r.only = "face";
+    const CallResult call = callDaemon(context, r, config.timeout_ms + 5000 + 20000, nullptr, &done);
+    if (done) {
+      break;
+    }
+    const std::string result = call.status == CallStatus::kOk ? call.reply.value("result", "") : "";
+    spdlog::info("user={} service={} face: {}", user, base.service,
+                 call.status == CallStatus::kOk ? result : call.error);
+    if (result == "ok") {
+      finish(true);
+      break;
+    }
+    if (result == "ignore") {
+      face_available = false;  // no camera, no face enrolled, too many failed attempts
+      continue;
+    }
+    // Not recognised (or busy): the next key press tries again. A gate that let us through at
+    // once (no input devices) would otherwise scan in a loop.
+    if (std::chrono::steady_clock::now() - gate_start < std::chrono::seconds(1)) {
+      nap(done, 3000);
+    }
+  }
+  if (finger.joinable()) {
+    finger.join();
+  }
+  return matched ? kExitMatch : kExitIgnore;
+}
+
 }  // namespace
 
 bool appAdminRequestPending(const std::string& proc_root, const std::string& settings_helper) {
@@ -153,7 +328,7 @@ bool appAdminRequestPending(const std::string& proc_root, const std::string& set
 }
 
 int runAuthCommand(const ClientContext& context, const std::string& username,
-                   const std::string& service, bool remote, int report_fd) {
+                   const std::string& service, bool remote, int report_fd, bool lock_screen) {
   Config config;
   std::string error;
   if (!loadConfig(context.config_path, config, error)) {
@@ -183,12 +358,20 @@ int runAuthCommand(const ClientContext& context, const std::string& username,
   request.username = username;
   request.service = service;
   request.remote = remote;
+  if (lock_screen) {
+    return lockScreenAuth(context, config, request, report_fd);
+  }
   // The daemon may have to start and load its models, and may make us wait for the camera.
   // The face and the finger are checked together; wait for the slower of the two.
   const int check_ms = std::max(config.timeout_ms,
                                 config.fingerprint.enabled ? config.fingerprint.timeout_ms : 0);
   const auto on_progress = [&](const nlohmann::json& progress) {
-    if (progress.value("fingerprint", "") != "no_match") {
+    const std::string finger = progress.value("fingerprint", "");
+    if (finger == "ready") {
+      writeLine(report_fd, progress.value("face", false) ? "finger_ready face" : "finger_ready");
+      return;
+    }
+    if (finger != "no_match") {
       return;
     }
     const int left = progress.value("tries_left", 0);

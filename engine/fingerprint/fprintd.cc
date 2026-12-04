@@ -83,7 +83,7 @@ class Session {
 
   FingerResult run(const std::string& username, Clock::time_point deadline,
                    const std::atomic<bool>& stop, std::string& detail,
-                   const FingerRetry& on_retry) {
+                   const FingerRetry& on_retry, const FingerReady& on_ready) {
     int r = sd_bus_open_system(&bus_);
     if (r < 0) {
       detail = std::string("no system bus: ") + std::strerror(-r);
@@ -162,6 +162,9 @@ class Session {
     for (int tries = 1;; ++tries) {
       if (!start(detail)) {
         return FingerResult::kError;
+      }
+      if (tries == 1 && on_ready) {
+        on_ready();
       }
       const FingerResult result = wait(deadline, stop, detail);
       if (result != FingerResult::kNoMatch || tries >= kMaxTries || Clock::now() >= deadline) {
@@ -278,9 +281,9 @@ const char* fingerResultName(FingerResult result) {
 
 FingerResult FprintdVerifier::verify(const std::string& username, Clock::time_point deadline,
                                      const std::atomic<bool>& stop, std::string& detail,
-                                     const FingerRetry& on_retry) {
+                                     const FingerRetry& on_retry, const FingerReady& on_ready) {
   Session session;
-  return session.run(username, deadline, stop, detail, on_retry);
+  return session.run(username, deadline, stop, detail, on_retry, on_ready);
 }
 
 }  // namespace lhc

@@ -48,11 +48,12 @@ PAM_SERVICES = ("sudo", "polkit-1", "gdm-password", "sddm", "plasmalogin", "kde-
 # the password prompt (kde). Face unlock lives there so it starts without pressing Enter. Older
 # versions used kde, so switching kde-fingerprint also cleans that up.
 PAM_REPLACES = {"kde-fingerprint": "kde"}
-# Plasma starts kde-fingerprint as soon as the mouse moves, so there the face check sits behind a
-# gate that waits for a key press or click. A correct password in the second service releases it.
+# Plasma starts kde-fingerprint as soon as the screen locks. There the module runs in lock-screen
+# mode: it listens for a finger all the time, and scans the face only after a key press or click
+# (the helper runs input-gate for that). A correct password in the second service releases the gate.
 GATE = common.LIB_DIR + "/input-gate"
 PAM_GATES = {"kde-fingerprint": "kde"}
-PAM_GATE_LINE = f"auth       requisite    pam_exec.so quiet quiet_log {GATE}   {PAM_MARK}\n"
+PAM_LOCK_SCREEN_LINE = f"auth       sufficient   {PAM_MODULE} lock_screen   {PAM_MARK}\n"
 PAM_RELEASE_LINE = f"auth       optional     pam_exec.so quiet quiet_log {GATE} --release   {PAM_MARK}\n"
 # For sudo and admin prompts the confirmation dialog opens before the face check (see
 # confirm-broker); "failed" only runs when the face check didn't approve.
@@ -392,7 +393,7 @@ def cmd_pam_enable(service):
     if at is None:
         die(f"No auth section found in {path}")
     if service in PAM_GATES:
-        lines[at:at] = [PAM_GATE_LINE, PAM_LINE]
+        lines[at:at] = [PAM_LOCK_SCREEN_LINE]
     elif service in CONFIRM_SERVICES:
         lines[at:at] = [PAM_CONFIRM_START, PAM_LINE, PAM_CONFIRM_FAILED]
     else:

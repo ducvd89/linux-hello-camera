@@ -69,9 +69,13 @@ quicker. A PC without an IR camera can use the fingerprint alone.
 3. Turn on **Unlock with a fingerprint too**. The switches under *Use Face and Fingerprint
    Unlock For* now cover both. **Test** accepts either.
 
+On the KDE Plasma **lock screen** the reader listens all the time: just touch it, no key press
+needed (the face still waits for a key press or click). If a finger doesn't match, the lock
+screen says so and you can try again.
+
 Fingers are kept by fprintd, so they are the same ones your desktop's fingerprint settings show.
-*Settings* → *Fingerprint timeout* sets how long it waits for a finger (8 seconds by default)
-before you can type your password.
+*Settings* → *Fingerprint timeout* sets how long the other prompts (sudo, login screen, admin
+prompts) wait for a finger (8 seconds by default) before you can type your password.
 
 ### If something isn't right
 
