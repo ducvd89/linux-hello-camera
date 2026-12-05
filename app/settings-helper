@@ -91,6 +91,7 @@ CONFIG_SCHEMA = {
     "ai_antispoof.threshold": ("float", 0.0, 1.0),
     "backlight.enabled": BOOL,
     "backlight.camera": ("device",),
+    "face.enabled": BOOL,
     "fingerprint.enabled": BOOL,
     "fingerprint.timeout_ms": ("int", 2000, 30000),
     "confirm.enabled": BOOL,

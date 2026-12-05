@@ -12,7 +12,8 @@ leaves a small root process behind, listening on /run/linux-hello-camera/confirm
 is the process doing the authentication (sudo or polkit-agent-helper-1). After a face match, the
 engine runs confirm-hook, which connects there: the broker lights up Continue and passes the
 answer back. "failed" only runs when the face wasn't recognised, and tells the dialog. The helper
-sends "retry N" when a finger didn't match and the reader waits for another touch.
+sends "retry N" when a finger didn't match and the reader waits for another touch, and
+"approved" when a finger matched: a finger approves without Continue, so the dialog just closes.
 
 This only shows things. The decision is made by confirm-hook after a face match, and only
 root can reach the socket. Any problem here just means no early dialog; confirm-hook then
@@ -48,11 +49,13 @@ def start():
         user = pwd.getpwnam(os.environ.get("PAM_USER", ""))
     except KeyError:
         return 0
-    # The engine skips users without enrolled faces, so a dialog would only flash and then
-    # say "Couldn't recognise you" before the password prompt. A finger can approve too when
-    # fingerprint unlock is on (whether fingers are enrolled is fprintd's to say).
-    face = common.has_faces(user.pw_name)
-    if not face and common.get(common.load_config(), "fingerprint.enabled") is not True:
+    # The engine skips the face when face unlock is off or no face is enrolled, so a dialog
+    # would only flash and then say "Couldn't recognise you" before the password prompt. A
+    # finger can approve too when fingerprint unlock is on (whether fingers are enrolled is
+    # fprintd's to say).
+    config = common.load_config()
+    face = common.get(config, "face.enabled") is not False and common.has_faces(user.pw_name)
+    if not face and common.get(config, "fingerprint.enabled") is not True:
         return 0
     env = common.desktop_env(user)
     if env is None:
@@ -132,6 +135,12 @@ def broker(server, pam_pid, kind, detail, user, env, timeout, face=True):
                     else:
                         hook = conn
                         send(dialog, message)
+                elif message == "approved":
+                    # A finger matched: that approves on its own, no Continue needed
+                    settled = True
+                    if answer is None:
+                        send(dialog, "approved")
+                    conn.close()
                 elif message.startswith("retry ") and not settled:
                     # A finger didn't match; the reader waits for another touch
                     if answer is None:

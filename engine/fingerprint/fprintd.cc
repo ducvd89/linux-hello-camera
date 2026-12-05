@@ -19,7 +19,7 @@ constexpr const char* kManagerInterface = "net.reactivated.Fprint.Manager";
 constexpr const char* kDeviceInterface = "net.reactivated.Fprint.Device";
 
 // A finger that doesn't match gets this many reads in one check, like pam_fprintd's max-tries.
-constexpr int kMaxTries = 3;
+constexpr int kMaxTries = 5;
 
 // How often the loop looks at `stop` while waiting for fprintd.
 constexpr uint64_t kPollUs = 100 * 1000;

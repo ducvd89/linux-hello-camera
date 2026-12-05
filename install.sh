@@ -143,7 +143,7 @@ cat <<-EOF
 	    chip when it has a TPM 2.0; you can change that in the app).
 
 	    Next steps in "Linux Hello Camera" (app grid, or run: linux-hello-camera):
-	      1. Face Unlock tab -> Add your face, then Test
+	      1. Unlock tab -> Add your face (and a finger, if you have a reader), then Test
 	      2. Turn on "sudo" and try it in a new terminal (keep a root shell open until it works)
 	      3. Then turn on the login / lock screen switches and "Administrator prompts"
 EOF

@@ -30,7 +30,7 @@ Face unlock isn't turned on anywhere until you do it in the app.
 
 Open **Linux Hello Camera** from your app grid.
 
-1. **Add your face**: on the *Face Unlock* tab, click **Add** and look at the camera. It takes
+1. **Add your face**: on the *Unlock* tab, click **Add** and look at the camera. It takes
    5 pictures.
 2. **Test it**: click **Test**. You should see *Face recognised*.
 3. **Try it with sudo**: turn on **sudo**, open a new terminal and run `sudo true`.
@@ -47,31 +47,34 @@ Open **Linux Hello Camera** from your app grid.
    login screens work, not a bug.
 
 5. **Confirm like Windows Hello** (on by default): when sudo or an administrator prompt asks
-   for authentication, a small window opens straight away saying *Making sure it's you*, so you
+   for authentication, a small window opens straight away saying *Verifying it's you*, so you
    know to look at the camera. Once your face is recognised, **Continue** lights up; click it (or
    press Enter) to approve, so nothing gets admin rights just because you happened to be looking
-   at the screen. It cancels itself after 15 seconds (you can change that in *Settings*). The
+   at the screen. A **fingerprint** doesn't need Continue: touching the reader is already a
+   deliberate yes, so a matching finger approves straight away. It cancels itself after 15 seconds (you can change that in *Settings*). The
    lock and login screens don't ask. You can turn this off with **Confirm sudo and admin
    prompts**.
 
 Your password always still works. If it doesn't recognise you within a few seconds, a message
-says *Couldn't recognise you* (for sudo and admin prompts) and you just type your password as usual.
+says *Not recognised* (for sudo and admin prompts) and you just type your password as usual.
 
 ### Fingerprint too
 
 If your PC has a fingerprint reader that works with Linux (`fprintd`), it can unlock the same
 places as your face, at the same time: look at the camera *or* touch the reader, whichever is
-quicker. A PC without an IR camera can use the fingerprint alone.
+quicker. The two are separate switches at the top of the app: turn **Face unlock** off to use
+the fingerprint alone. On a PC without an IR camera the Face unlock switch is greyed out (a
+normal webcam can't tell your face from a photo of it), so only the fingerprint is offered.
 
 1. Install fprintd if it isn't: `sudo pacman -S fprintd`.
-2. On the *Face Unlock* tab, under **Fingerprint**, click **Add Finger**, pick a finger and touch
+2. On the *Unlock* tab, under **Fingers**, click **Add Finger**, pick a finger and touch
    the reader until it's done (fprintd asks for your password first).
-3. Turn on **Unlock with a fingerprint too**. The switches under *Use Face and Fingerprint
-   Unlock For* now cover both. **Test** accepts either.
+3. Turn on **Fingerprint unlock**. The switches under *Use Face and Fingerprint Unlock For*
+   now cover both. **Test** accepts either.
 
 On the KDE Plasma **lock screen** the reader listens all the time: just touch it, no key press
 needed (the face still waits for a key press or click). If a finger doesn't match, the lock
-screen says so and you can try again.
+screen says so and you can try again (5 tries per check).
 
 Fingers are kept by fprintd, so they are the same ones your desktop's fingerprint settings show.
 *Settings* → *Fingerprint timeout* sets how long the other prompts (sudo, login screen, admin
@@ -85,7 +88,7 @@ prompts) wait for a finger (8 seconds by default) before you can type your passw
   different lighting. You can also lower the *Match threshold* in *Settings* a little.
 - **"Looks like a photo or screen" for your own face**: the check for a real face needs the
   camera's IR light to flash. On the *Camera* tab, the preview says whether it does. If your
-  camera doesn't flash, turn off *Check for a real face using the IR light* in *Settings*.
+  camera doesn't flash, turn off *IR check* in *Settings*.
 - **Recognises you too slowly**: see *Settings* → *Timeout* and *Model* (*EdgeFace XS* is faster).
 
 ## Uninstall
@@ -107,7 +110,7 @@ This turns face unlock off everywhere and removes the package. Your stored face 
   copying them to another machine, or booting your laptop from a USB stick, is useless. The price:
   if your Secure Boot keys change, you have to add your face again (your password works meanwhile).
   With a TPM but Secure Boot off, this is off by default; you can turn it on with **Lock face data
-  to this PC's security chip** on the *Face Unlock* tab (TPM only then). Without a TPM the switch
+  to this PC's security chip** on the *Unlock* tab (TPM only then). Without a TPM the switch
   is greyed out and the templates are stored without encryption. Encrypting your whole disk is
   still the answer for a stolen laptop.
 - If you **log in** with your face (rather than just unlocking), your password store stays locked

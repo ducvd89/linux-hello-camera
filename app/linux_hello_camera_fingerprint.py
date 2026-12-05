@@ -86,7 +86,7 @@ def error_text(error):
     if name == PERMISSION_ERROR or "NotAuthorized" in name:
         return "Not allowed. The password wasn't entered."
     if name == IN_USE_ERROR:
-        return "The fingerprint reader is in use by another program. Try again in a moment."
+        return "The fingerprint reader is busy. Try again in a moment."
     if name in NO_DEVICE_ERRORS:
         return "No fingerprint reader found."
     Gio.DBusError.strip_remote_error(error)  # "GDBus.Error:net...: text" -> "text"
@@ -139,7 +139,7 @@ class Reader:
         except GLib.Error as e:
             if remote_error(e) in ("org.freedesktop.DBus.Error.ServiceUnknown",
                                    "org.freedesktop.DBus.Error.NameHasNoOwner"):
-                return None, "fprintd is not installed. Install it to use a fingerprint reader: sudo pacman -S fprintd"
+                return None, "fprintd is not installed: sudo pacman -S fprintd"
             if remote_error(e) == "net.reactivated.Fprint.Error.NoSuchDevice":
                 return None, "No fingerprint reader found."
             return None, f"Couldn't ask fprintd: {e.message}"

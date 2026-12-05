@@ -85,6 +85,7 @@ Config parseConfig(const std::string& yaml_text) {
   read(root["backlight"], "enabled", c.backlight.enabled);
   read(root["backlight"], "camera", c.backlight.camera);
 
+  read(root["face"], "enabled", c.face.enabled);
   read(root["fingerprint"], "enabled", c.fingerprint.enabled);
   read(root["fingerprint"], "timeout_ms", c.fingerprint.timeout_ms);
 

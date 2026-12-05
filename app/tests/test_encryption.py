@@ -108,8 +108,8 @@ class SwitchState(unittest.TestCase):
 
     def test_tpm_and_secure_boot_subtitle_mentions_the_binding_and_its_cost(self):
         look = common.encryption_switch(status(True, True))
-        self.assertEqual(look["subtitle"], "Encrypted with the TPM and tied to Secure Boot. "
-                                           "Changing Secure Boot keys means adding your face again.")
+        self.assertEqual(look["subtitle"], "Encrypted with the TPM and Secure Boot. "
+                                           "New Secure Boot keys mean adding your face again")
 
     def test_tpm_and_secure_boot_switched_off(self):
         look = common.encryption_switch(status(True, True, "off"))
@@ -124,15 +124,14 @@ class SwitchState(unittest.TestCase):
         look = common.encryption_switch(status(True, False, "on"))
         self.assertEqual((look["sensitive"], look["active"]), (True, True))
         self.assertIn("Secure Boot is off", look["subtitle"])
-        self.assertIn("TPM only", look["subtitle"])
+        self.assertIn("Encrypted with the TPM. Secure Boot is off", look["subtitle"])
 
     def test_no_tpm_is_greyed_out_and_off(self):
         for setting in ("auto", "on", "off"):
             for sb in (True, False):
                 look = common.encryption_switch(status(False, sb, setting))
                 self.assertEqual((look["sensitive"], look["active"]), (False, False), (setting, sb))
-                self.assertIn("no TPM 2.0", look["subtitle"])
-                self.assertIn("never photos", look["subtitle"])
+                self.assertIn("No TPM 2.0", look["subtitle"])
 
     def test_every_state_has_a_subtitle(self):
         for tpm2 in (True, False):

@@ -33,6 +33,7 @@ void testDefaults() {
   CHECK(c.confirm.enabled);
   CHECK((c.confirm.services == std::vector<std::string>{"sudo", "polkit-1"}));
   CHECK(!c.fingerprint.enabled && c.fingerprint.timeout_ms == 8000);
+  CHECK(c.face.enabled);
 }
 
 void testOverridesAndUnknownKeys() {
@@ -88,6 +89,7 @@ void testBadValues() {
   CHECK(d.recognition.frames_needed == 1);
   CHECK(d.ir_liveness.min_pairs == 3);
   CHECK(parseConfig("fingerprint:\n  timeout_ms: 5\n").fingerprint.timeout_ms == 1000);
+  CHECK(!parseConfig("face:\n  enabled: false\n").face.enabled);
   CHECK(parseConfig("fingerprint:\n  timeout_ms: 999999\n").fingerprint.timeout_ms == 60000);
 
   // A root that is not a map is just defaults; text that is not YAML at all throws.

@@ -27,7 +27,7 @@ install.sh
 | `/var/lib/linux-hello-camera/templates/<user>.{json,tpm.cred,tpm-sb.cred}` | The user's face templates: **embeddings only, no images**. With TPM encryption on: encrypted with `systemd-creds encrypt --with-key=host+tpm2 --name=linux-hello-camera-<user>` (the name ties a file to its user, so files can't be swapped), as `<user>.tpm-sb.cred` with `--tpm2-pcrs=7` when Secure Boot is on (only decrypts while the PC boots with the same Secure Boot state and keys), or `<user>.tpm.cred` without PCR binding when Secure Boot is off. With it off: `<user>.json`, plain embeddings (option 1). Directory root:root 0700, files 0600 either way. Only one exists per user. |
 | `/usr/lib/linux-hello-camera/confirm-hook` | Confirmation step for sudo / admin prompts (app side) |
 | `/usr/lib/linux-hello-camera/input-gate` | Key/click gate for the Plasma lock screen (app side) |
-| `/usr/lib/linux-hello-camera/confirm-broker`, `confirm-dialog` | Early "Making sure it's you" dialog (app side) |
+| `/usr/lib/linux-hello-camera/confirm-broker`, `confirm-dialog` | Early "Verifying it's you" dialog (app side) |
 | `/usr/lib/linux-hello-camera/settings-helper` | The app's pkexec root helper |
 | `/usr/lib/linux-hello-camera/linux_hello_camera_fingerprint.py` | The app's fprintd client (enrol, list, remove the user's own fingers) |
 
@@ -70,6 +70,8 @@ ai_antispoof:
 backlight:                      # a bright window behind you: confirm the face with the colour camera too
   enabled: false
   camera: ''                    # the colour camera next to the IR one (the app sets it)
+face:
+  enabled: true                 # off: only the fingerprint (if on); both off acts like disabled
 fingerprint:                    # fprintd, checked at the same time as the face (see "Fingerprint")
   enabled: false
   timeout_ms: 8000              # how long to wait for a finger (1000..60000; the app offers 2..30 s)
@@ -167,7 +169,9 @@ frame for liveness; succeed when `frames_needed` of the last 3 lit frames match 
 `ir_liveness.min_pairs` pairs pass (and AI anti-spoof passes if enabled). Then, if
 `confirm.enabled` and the service is in `confirm.services`, run
 `/usr/lib/linux-hello-camera/confirm-hook --user U --service S --pam-pid <helper's parent pid>`
-and succeed only if it exits 0.
+and succeed only if it exits 0. A finger match (`"method":"fingerprint"`) skips that: touching
+the reader is already a deliberate yes. The helper then sends `approved` to the confirm broker,
+whose dialog says "Fingerprint recognised." and closes.
 
 ### Backlight fallback
 
@@ -205,7 +209,7 @@ keeps nothing about them.
 
 On its own thread, for `auth` and `test`: `GetDefaultDevice`, `ListEnrolledFingers(user)` (none:
 stop here, nothing is claimed), `Claim(user)`, `VerifyStart("any")`, then wait for `VerifyStatus`
-until `fingerprint.timeout_ms` or until the face matched. A finger that doesn't match gets up to 3
+until `fingerprint.timeout_ms` or until the face matched. A finger that doesn't match gets up to 5
 reads in one check (like pam_fprintd's max-tries). Then `VerifyStop` and `Release`, however it ended.
 The face check asks between frames (at least every 100 ms) whether the finger matched.
 
@@ -223,7 +227,7 @@ again" while the reader waits for the next touch. `auth` passes it on two ways:
   named by `--report-fd`; the module shows it with `pam_info` ("Fingerprint not recognised. Try
   again (N tries left)."), which sudo prints and the lock screen and admin prompts show;
 - to the confirm broker's dialog, as `retry N` on its socket (same trust checks as confirm-hook),
-  which says the same under "Making sure it's you".
+  which says the same under "Verifying it's you".
 
 `test` prints `RETRY fingerprint N` lines before its JSON answer; settings-helper passes them on
 and the app's test dialog shows them.

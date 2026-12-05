@@ -249,7 +249,10 @@ int lockScreenAuth(const ClientContext& context, const Config& config, const Req
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   };
 
-  bool face_available = true;
+  bool face_available = config.face.enabled;  // off: no gate, no face scans, just the finger
+  if (!face_available && !config.fingerprint.enabled) {
+    return ignore(user, "face and fingerprint unlock are off");
+  }
   while (!done) {
     if (!face_available) {
       // Only the finger can unlock now: wait for it, or for the lock screen to go away.
@@ -402,6 +405,13 @@ int runAuthCommand(const ClientContext& context, const std::string& username,
   const bool confirm = config.confirm.enabled && !service.empty() &&
                        std::find(config.confirm.services.begin(), config.confirm.services.end(),
                                  service) != config.confirm.services.end();
+  // Touching the reader is already a deliberate yes; only a face (which is seen just by sitting
+  // there) has to be confirmed with Continue. An open "Making sure it's you" dialog is told so it
+  // closes.
+  if (confirm && call.reply.value("method", "") == "fingerprint") {
+    tellBroker(context, "approved");
+    return kExitMatch;
+  }
   if (confirm && !runConfirmHook(context.confirm_hook, username, service)) {
     spdlog::info("user={} service={} confirmation refused", username, service);
     return kExitNoMatch;

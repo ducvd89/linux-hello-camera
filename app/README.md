@@ -65,7 +65,7 @@ To run the app from the source folder without installing: `python app/linux_hell
 
 ## What the app's switches change
 
-Each switch on the *Face Unlock* tab covers every installed service for that feature, and adds or
+Each switch on the *Unlock* tab covers every installed service for that feature, and adds or
 removes lines in each one's `auth` section, all ending in `# linux-hello-camera`:
 
 ```
@@ -88,8 +88,10 @@ deleted again when you turn the switch off and the copy is unchanged.
 The first change to a real file keeps the original as `<file>.linux-hello-camera.bak`. Only
 lines with the marker are ever touched.
 
-The master switch (*Face authentication*) sets `disabled: true` in the config. PAM lines stay,
-but the engine skips face unlock everywhere.
+The two switches at the top, *Face unlock* and *Fingerprint unlock*, set `face.enabled` and
+`fingerprint.enabled`. PAM lines stay; the engine skips the one that is off everywhere (both
+off: it answers "ignore"). The old master switch `disabled: true` still turns both off; turning
+either switch on clears it.
 
 **Why `kde-fingerprint` for the Plasma lock screen:** when the lock screen wakes up, Plasma starts
 two things at once: the password prompt (`kde`) and a background check (`kde-fingerprint`, meant
@@ -121,7 +123,7 @@ it, the gate lets the scan start straight away and the app shows a note on the s
 
 ## Fingerprint
 
-The *Fingerprint* group on the *Face Unlock* tab talks to fprintd directly, as you, over the
+The *Fingers* group on the *Unlock* tab talks to fprintd directly, as you, over the
 system bus: listing your fingers needs nothing, and fprintd itself asks for your password before
 enrolling or removing one (its polkit action `net.reactivated.fprint.device.enroll`). The settings
 helper isn't involved. *Unlock with a fingerprint too* sets `fingerprint.enabled` through the
@@ -155,16 +157,20 @@ auth       optional     pam_exec.so seteuid quiet quiet_log /usr/lib/linux-hello
 ```
 
 `start` opens [`confirm-dialog`](confirm-dialog) as you, in your desktop session, in its waiting
-state (*Making sure it's you*, Continue greyed out, the command shown for sudo), and leaves a
+state (*Verifying it's you*, Continue greyed out, the command shown for sudo), and leaves a
 small root process, [`confirm-broker`](confirm-broker), listening on a socket in
 `/run/linux-hello-camera/confirm/` that only root can reach. It's named after the process doing the
 authentication (sudo or polkit's password helper). After a face match, `confirm-hook` connects
 there and sends `matched <seconds>`: Continue lights up and your answer (`yes` or `no`) goes back
 to the hook. `failed` only runs when the face check didn't approve, and switches the dialog to
-*Couldn't recognise you*. Both lines are `optional`, so they can't approve anything; if the
+*Not recognised*. Both lines are `optional`, so they can't approve anything; if the
 broker isn't there, the hook opens the dialog itself.
 
-Only **Continue** approves. Cancel, Escape, closing the window, the timeout
+A matching **fingerprint** needs no Continue (touching the reader is already a deliberate yes):
+the helper sends `approved` instead, the dialog says *Fingerprint recognised.* and closes, and the
+command runs.
+
+For a face, only **Continue** approves. Cancel, Escape, closing the window, the timeout
 (`confirm.timeout_s`, 15 s by default), having no desktop session, or any error makes the hook
 exit 1, so the face check fails and the prompt falls back to your password. The hook never prints
 anything (for admin prompts, stdout is polkit's protocol channel). Because the confirmation runs
@@ -223,7 +229,7 @@ away right after, and the numbers can't be turned back into a picture of your fa
 - **Encryption:** `systemd-creds` with the TPM, so the file can only be opened on this PC. When
   Secure Boot is on, the key is also bound to it (PCR 7). The user name is part of what's
   encrypted, so a template can't be moved to another user.
-- **The switch:** *Lock face data to this PC's security chip* on the *Face Unlock* tab sets
+- **The switch:** *Encrypt face data with the TPM* on the *Unlock* tab sets
   `storage.tpm_encryption` (`auto`, `on` or `off`) through `settings-helper set-encryption`, and
   the daemon converts the stored templates in place, so nobody has to add their face again.
 

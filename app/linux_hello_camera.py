@@ -44,9 +44,9 @@ PAM_FEATURES = [
 ]
 KDE_LOGIN_SERVICES = ("sddm", "plasmalogin")
 PAM_MODULE = "pam_linux_hello_camera.so"
-# Extra piece each service needs besides the PAM module: the input gate on the Plasma lock
+# Extra piece each service needs besides the PAM module: lock-screen mode on the Plasma lock
 # screen, the early confirmation dialog for sudo and admin prompts
-PAM_REQUIRES = {"kde-fingerprint": common.LIB_DIR + "/input-gate",
+PAM_REQUIRES = {"kde-fingerprint": PAM_MODULE + " lock_screen",
                 "sudo": common.LIB_DIR + "/confirm-broker",
                 "polkit-1": common.LIB_DIR + "/confirm-broker"}
 PAM_DIRS = ("/etc/pam.d", "/usr/lib/pam.d")
@@ -59,16 +59,22 @@ RECOGNITION_MODELS = [("edgeface_s_gamma_05.onnx", "EdgeFace S (more accurate)")
 
 # What the engine's `test` command reports (its JSON "result") -> dialog title and text
 TEST_RESULTS = {
-    "ok": ("Face recognised", "Linux Hello Camera identified you. Face unlock is working."),
-    "not_recognised": ("Not recognised", "No matching face was found before the timeout. Try again, add another face, or lower the match threshold in Settings."),
-    "no_face": ("No face found", "The camera didn't see a face. Look straight into the camera and try again."),
-    "liveness_failed": ("Looks like a photo or screen", "The check for a real face using the IR light failed. Look at the camera directly, or turn the check off in Settings if this camera has no flashing IR light."),
-    "not_enrolled": ("No face added", "Add your face first."),
-    "camera_unavailable": ("Camera unavailable", "Could not open the configured camera. Pick a camera on the Camera page."),
-    "too_dark": ("Image too dark", "The camera image is too dark. Check that the IR light is on."),
-    "no_finger": ("Nothing recognised", "No face matched and nobody touched the fingerprint reader in time. Try again."),
+    "ok": ("Face Recognised", "Face unlock works."),
+    "not_recognised": ("Not Recognised", "Try again, or use Improve to add more pictures."),
+    "no_face": ("No Face Found", "Look straight at the camera and try again."),
+    "liveness_failed": ("Real Face Check Failed", "Look straight at the camera. If it has no flashing IR light, turn off the IR check in Settings."),
+    "not_enrolled": ("No Face Added", "Add a face first."),
+    "camera_unavailable": ("Camera Not Available", "Choose a camera on the Camera page."),
+    "too_dark": ("Too Dark", "Check that the IR light is on."),
+    "no_finger": ("Not Recognised", "No face matched and no finger was used."),
+    "face_off": ("Nothing to Test", "Turn on face or fingerprint unlock first."),
 }
-FINGER_OK = ("Fingerprint recognised", "Linux Hello Camera identified your finger. Fingerprint unlock is working.")
+FINGER_OK = ("Fingerprint Recognised", "Fingerprint unlock works.")
+# The same answers when only the fingerprint is in use
+FINGER_ONLY_RESULTS = {
+    "not_recognised": ("Not Recognised", "The finger didn't match. Try again."),
+    "no_finger": ("No Finger", "Touch the reader and try again."),
+}
 
 
 # ---------------------------------------------------------------- helpers
@@ -93,9 +99,9 @@ def read_config():
 
 
 ENCRYPTION_TEXT = {
-    "tpm-sb": "Locked to this PC's security chip and Secure Boot.",
-    "tpm": "Locked to this PC's security chip (TPM).",
-    "none": "Not encrypted: stored as templates, never photos.",
+    "tpm-sb": "Encrypted with the TPM and Secure Boot.",
+    "tpm": "Encrypted with the TPM.",
+    "none": "Not encrypted.",
 }
 
 
@@ -111,29 +117,48 @@ def in_input_group():
         return False
 
 
+def method_title(face_on, finger_on):
+    """Title of the group of places to unlock, naming the ways that are on."""
+    if face_on and finger_on:
+        return "Use Face and Fingerprint Unlock For"
+    if finger_on:
+        return "Use Fingerprint Unlock For"
+    return "Use Face Unlock For"
+
+
+def test_text(face_on, finger_on):
+    """Subtitle of the Test row."""
+    if face_on and finger_on:
+        return "Look at the camera or touch the fingerprint reader"
+    if finger_on:
+        return "Touch the fingerprint reader"
+    if face_on:
+        return "Look at the camera"
+    return "Turn on face or fingerprint unlock first"
+
+
 def feature_text(feature, services):
     """Title and subtitle for a feature switch, worded for the login managers installed."""
     if feature == "sudo":
-        return "sudo", "Terminal commands run with sudo"
+        return "sudo", "Commands in the terminal"
     if feature == "polkit":
-        return "Administrator prompts", "Password dialogs from apps and system settings"
+        return "Administrator prompts", "Password prompts from apps and settings"
     if feature == "lock":
         if not in_input_group():
-            return "Lock screen", ("Starts as soon as the mouse moves. Add yourself to the “input” group "
-                                   "to wait for a key press or click instead")
-        return "Lock screen", "Looks for your face when you press a key or click"
+            return "Lock screen", "Finger: any time. Face: when the mouse moves"
+        return "Lock screen", "Finger: any time. Face: press a key or click"
     gnome = "gdm-password" in services
     kde = any(s in services for s in KDE_LOGIN_SERVICES)
     separate_lock = pam_available("kde-fingerprint")
     title = "Login and lock screen" if gnome and not separate_lock else "Login screen"
-    subtitle = "Signing in after you start the computer"
+    subtitle = "After you start the computer"
     if gnome and not separate_lock:
-        subtitle = "Signing in and unlocking the screen"
+        subtitle = "Signing in and unlocking"
     elif gnome:
         subtitle += ", and the GNOME lock screen"
     if kde:
         subtitle += (". On SDDM and Plasma Login, press Enter with an empty password"
-                     if gnome else ". Press Enter with an empty password to scan")
+                     if gnome else ". Press Enter with an empty password")
     return title, subtitle
 
 
@@ -433,7 +458,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         bp.add_setter(header, "title-widget", Adw.WindowTitle(title="Linux Hello Camera"))
         self.add_breakpoint(bp)
 
-        self.stack.add_titled_with_icon(self._build_overview(), "overview", "Face Unlock", "avatar-default-symbolic")
+        self.stack.add_titled_with_icon(self._build_overview(), "overview", "Unlock", "avatar-default-symbolic")
         self.stack.add_titled_with_icon(self._build_camera(), "camera", "Camera", "camera-web-symbolic")
         self.stack.add_titled_with_icon(self._build_settings(), "settings", "Settings", "emblem-system-symbolic")
         self.stack.connect("notify::visible-child-name", self._on_page_changed)
@@ -470,15 +495,20 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.banner = Adw.Banner(revealed=False)
         self.banner.connect("button-clicked", lambda *_: self.stack.set_visible_child_name("camera"))
 
+        # The two ways to unlock, each on its own. Where they're used is the group below.
         status = Adw.PreferencesGroup()
-        self.master_row = Adw.SwitchRow(title="Face authentication",
-                                        subtitle="Turn face unlock on or off everywhere")
-        self.master_row.connect("notify::active", self._on_master_toggled)
-        status.add(self.master_row)
+        self.face_row = Adw.SwitchRow(title="Face unlock", subtitle="Use the IR camera")
+        self.face_row.connect("notify::active", self._on_method_toggled, "face.enabled", "Face unlock")
+        status.add(self.face_row)
+        self.finger_row = Adw.SwitchRow(title="Fingerprint unlock",
+                                        subtitle="Use the fingerprint reader")
+        self.finger_row.connect("notify::active", self._on_method_toggled, "fingerprint.enabled",
+                                "Fingerprint unlock")
+        status.add(self.finger_row)
         page.add(status)
 
         self.pam_group = pam_group = Adw.PreferencesGroup(title="Use Face Unlock For",
-                                                          description="You can always fall back to your password.")
+                                                          description="Your password always works too.")
         self.pam_rows = {}
         for feature, candidates in PAM_FEATURES:
             services = tuple(s for s in candidates if pam_available(s))
@@ -491,10 +521,10 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
             self.pam_rows[feature] = (row, services, subtitle)
         page.add(pam_group)
 
-        confirm_group = Adw.PreferencesGroup()
+        self.confirm_group = confirm_group = Adw.PreferencesGroup()
         self.confirm_row = Adw.SwitchRow(
             title="Confirm sudo and admin prompts",
-            subtitle="After recognising your face, wait for you to click Continue, like Windows Hello")
+            subtitle="Click Continue after a face match. A fingerprint doesn't need it")
         self.confirm_row.connect("notify::active", self._on_confirm_toggled)
         confirm_group.add(self.confirm_row)
         page.add(confirm_group)
@@ -502,12 +532,12 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.models_group = Adw.PreferencesGroup(title="Faces",
                                                  description=self._faces_description(None))
         add_btn = Gtk.Button(child=Adw.ButtonContent(icon_name="list-add-symbolic", label="Add Face"),
-                             tooltip_text="Add another person, or yourself with a different look",
+                             tooltip_text="Add a face",
                              css_classes=["flat"])
         add_btn.connect("clicked", self._on_add_clicked)
         self.models_group.set_header_suffix(add_btn)
         # One switch at the top of the group, then the entries
-        self.crypt_row = Adw.SwitchRow(title="Lock face data to this PC's security chip", subtitle="—")
+        self.crypt_row = Adw.SwitchRow(title="Encrypt face data with the TPM", subtitle="—")
         self.crypt_row.connect("notify::active", self._on_crypt_toggled)
         self.models_group.add(self.crypt_row)
         self.model_rows = []
@@ -516,26 +546,20 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.encryption_status = common.local_status(self.config)
         page.add(self.models_group)
 
-        # Fingers are fprintd's; the engine checks them next to the face when this is on
-        self.finger_group = Adw.PreferencesGroup(title="Fingerprint")
+        # Fingers are fprintd's; the engine checks them next to the face when fingerprint unlock is on
+        self.finger_group = Adw.PreferencesGroup(title="Fingers")
         self.finger_add_btn = Gtk.Button(
             child=Adw.ButtonContent(icon_name="list-add-symbolic", label="Add Finger"),
-            tooltip_text="Enrol a finger on the fingerprint reader", css_classes=["flat"])
+            tooltip_text="Add a finger", css_classes=["flat"])
         self.finger_add_btn.connect("clicked", self._on_add_finger_clicked)
         self.finger_group.set_header_suffix(self.finger_add_btn)
-        self.finger_row = Adw.SwitchRow(
-            title="Unlock with a fingerprint too",
-            subtitle="Touch the reader or look at the camera, whichever is quicker. Works wherever face unlock is on")
-        self.finger_row.connect("notify::active", self._on_finger_toggled)
-        self.finger_group.add(self.finger_row)
         self.finger_rows = []
         self.reader = None
         self.fingers = []
         page.add(self.finger_group)
 
         test_group = Adw.PreferencesGroup()
-        self.test_row = test_row = Adw.ActionRow(title="Test recognition",
-                                                 subtitle="Look at the camera and check that it knows you")
+        self.test_row = test_row = Adw.ActionRow(title="Test", subtitle="—")
         test_btn = Gtk.Button(label="Test", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
         test_btn.connect("clicked", self._on_test_clicked)
         test_row.add_suffix(test_btn)
@@ -561,15 +585,15 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         page = Adw.PreferencesPage()
         group = Adw.PreferencesGroup(
             title="Camera",
-            description="Face unlock needs an IR camera. The preview shows what it sees; "
-                        "the IR light flashes, so some pictures are dark.")
+            description="Face unlock needs an IR camera. The preview flickers because the IR light flashes.")
         self.cam_model = Gtk.StringList()
         self.cameras = []
+        self.has_ir = True  # until the first refresh looks
         self.cam_row = Adw.ComboRow(title="Device", model=self.cam_model)
         self.cam_row.connect("notify::selected", self._on_camera_selected)
         group.add(self.cam_row)
 
-        self.cam_info = Adw.ActionRow(title="In use by Linux Hello Camera", subtitle="—")
+        self.cam_info = Adw.ActionRow(title="Current camera", subtitle="—")
         self.cam_info.add_css_class("property")
         self.use_cam_btn = Gtk.Button(label="Use This Camera", valign=Gtk.Align.CENTER,
                                       css_classes=["suggested-action"])
@@ -611,47 +635,43 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.setting_widgets = {}
         page = Adw.PreferencesPage()
 
-        rec = Adw.PreferencesGroup(title="Recognition")
+        rec = Adw.PreferencesGroup(title="Face Recognition")
         self._spin(rec, "recognition.threshold", "Match threshold",
-                   "Higher is stricter. How alike two faces must be", 0.30, 0.90, 0.01, 2)
+                   "Higher is stricter", 0.30, 0.90, 0.01, 2)
         self._spin(rec, "recognition.frames_needed", "Frames needed",
-                   "Camera pictures that must match, out of the last 3", 1, 3, 1, 0)
+                   "Matching pictures needed, out of 3", 1, 3, 1, 0)
         self._spin(rec, "timeout_ms", "Timeout", "Seconds to look for a face", 1, 15, 1, 0, factor=1000)
         self._combo(rec, "recognition.model", "Model", [m for m, _ in RECOGNITION_MODELS],
                     [label for _, label in RECOGNITION_MODELS])
         self._spin(rec, "detection.threshold", "Face detection threshold",
-                   "How sure the camera must be that it sees a face", 0.10, 0.95, 0.05, 2)
+                   "Higher is stricter", 0.10, 0.95, 0.05, 2)
         page.add(rec)
 
-        live = Adw.PreferencesGroup(title="Liveness",
-                                    description="Keeps a photo or a screen from unlocking your computer.")
-        self._switch(live, "ir_liveness.enabled", "Check for a real face using the IR light",
-                     "Looks at how the face reflects the camera's flashing IR light")
-        advanced = Adw.ExpanderRow(title="Advanced", subtitle="Only change these if real faces keep failing")
-        self._spin(advanced, "ir_liveness.min_pairs", "Pictures to check",
-                   "Lit and unlit picture pairs that must pass", 1, 3, 1, 0)
+        live = Adw.PreferencesGroup(title="Face Liveness",
+                                    description="Stops photos and screens from unlocking.")
+        self._switch(live, "ir_liveness.enabled", "IR check", "Checks that the face reflects the IR light")
+        advanced = Adw.ExpanderRow(title="Advanced", subtitle="Change only if real faces fail")
+        self._spin(advanced, "ir_liveness.min_pairs", "Picture pairs to check", None, 1, 3, 1, 0)
         self._spin(advanced, "ir_liveness.min_face_gain", "Minimum face brightening",
-                   "How much brighter the IR light makes the face (grey levels)", 0, 255, 1, 0)
+                   "In grey levels", 0, 255, 1, 0)
         self._spin(advanced, "ir_liveness.min_gain_ratio", "Minimum face-to-background ratio",
-                   "How much more the face brightens than what is behind it", 1.0, 10.0, 0.1, 1)
+                   None, 1.0, 10.0, 0.1, 1)
         live.add(advanced)
-        self._switch(live, "ai_antispoof.enabled", "AI anti-spoofing on IR pictures",
-                     "Experimental. The model was trained on colour pictures and can turn real faces "
-                     "away here; leave it off. Unlock when backlit uses it on the colour camera anyway")
+        self._switch(live, "ai_antispoof.enabled", "AI anti-spoofing",
+                     "Experimental. Often rejects real faces on IR. Leave it off")
         self._switch(live, "backlight.enabled", "Unlock when backlit",
-                     "When a bright window behind you hides your face from the IR camera, check it with "
-                     "the colour camera too (its light turns on). Faces need colour pictures: use "
-                     "Improve after turning this on")
+                     "Also use the colour camera when a bright light is behind you. "
+                     "Press Improve on your face after turning this on")
         page.add(live)
 
         beh = Adw.PreferencesGroup(title="Behaviour")
         self._switch(beh, "abort_if_lid_closed", "Skip when the lid is closed", None)
-        self._switch(beh, "abort_if_ssh", "Skip over SSH", "Don't use face unlock for remote sessions")
+        self._switch(beh, "abort_if_ssh", "Skip over SSH", None)
         self._spin(beh, "confirm.timeout_s", "Confirmation timeout",
-                   "Seconds to wait for Continue before sudo or an admin prompt falls back to the password",
+                   "Seconds to wait for Continue",
                    5, 60, 1, 0)
         self._spin(beh, "fingerprint.timeout_ms", "Fingerprint timeout",
-                   "Seconds to wait for a finger before falling back to the password", 2, 30, 1, 0, factor=1000)
+                   "Seconds to wait for a finger", 2, 30, 1, 0, factor=1000)
         page.add(beh)
 
         self.apply_banner = Adw.Banner(title="You have unsaved changes", button_label="Apply")
@@ -703,20 +723,40 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
 
     # ------------------------------------------------ state sync
 
+    def face_on(self):
+        """Face unlock is switched on and there is an IR camera for it."""
+        return self.has_ir and common.get(self.config, "disabled") is not True and \
+            common.get(self.config, "face.enabled") is not False
+
+    def finger_on(self):
+        return common.get(self.config, "disabled") is not True and \
+            common.get(self.config, "fingerprint.enabled") is True
+
     def refresh(self):
         self.config = read_config()
+        self._refresh_cameras()
+        # Face unlock needs an IR camera; a colour webcam can't tell a face from a photo
+        self.has_ir = any(c[3] for c in self.cameras)
         self._syncing = True
         try:
-            disabled = common.get(self.config, "disabled") is True
-            self.master_row.set_active(not disabled)
-            self.confirm_row.set_active(common.get(self.config, "confirm.enabled") is True)
-            self.confirm_row.set_sensitive(not disabled)
-            finger_on = common.get(self.config, "fingerprint.enabled") is True
+            face_on, finger_on = self.face_on(), self.finger_on()
+            any_on = face_on or finger_on
+            self.face_row.set_active(face_on)
+            self.face_row.set_sensitive(self.has_ir)
+            self.face_row.set_subtitle("Use the IR camera" if self.has_ir else "No IR camera found")
+            self.models_group.set_visible(self.has_ir)
+            if not self.has_ir:
+                self.set_focus(None)  # else the first switch left takes focus and scrolls the page
+            self.clear_row.set_visible(self.has_ir)
             self.finger_row.set_active(finger_on)
-            self.pam_group.set_title("Use Face and Fingerprint Unlock For" if finger_on else "Use Face Unlock For")
-            self.test_row.set_subtitle("Look at the camera or touch the fingerprint reader" if finger_on
-                                       else "Look at the camera and check that it knows you")
-            for row, services, subtitle in self.pam_rows.values():
+            self.confirm_row.set_active(common.get(self.config, "confirm.enabled") is True)
+            self.confirm_row.set_sensitive(face_on)  # a finger never needs Continue
+            self.pam_group.set_title(method_title(face_on, finger_on))
+            self.test_row.set_subtitle(test_text(face_on, finger_on))
+            self.confirm_group.set_visible(self.has_ir)  # only a face match needs Continue
+            for feature, (row, services, subtitle) in self.pam_rows.items():
+                if feature == "lock" and not face_on:
+                    subtitle = "Touch the reader any time"
                 states = [pam_enabled(s) for s in services]
                 legacy = any(pam_has_module(old) for s in services for old in PAM_LEGACY.get(s, ())) or \
                     any(pam_has_module(s) and not pam_enabled(s) for s in services)
@@ -724,11 +764,11 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                 if all(states):
                     pass
                 elif legacy and not any(states):
-                    subtitle = "Set up by an older version. Turn on to switch to the new method"
+                    subtitle = "Set up by an older version. Turn on to update"
                 elif any(states):
-                    subtitle = "Only partly set up. Turn on to finish"
+                    subtitle = "Partly set up. Turn on to fix"
                 row.set_subtitle(subtitle)
-                row.set_sensitive(not disabled)
+                row.set_sensitive(any_on)
 
             for key, (kind, row, extra, factor) in self.setting_widgets.items():
                 value = common.get(self.config, key)
@@ -748,7 +788,6 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
 
         self._refresh_faces()
         self._refresh_fingers()
-        self._refresh_cameras()
         self._update_banner()
 
     def _camera_path(self):
@@ -757,7 +796,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         return device if isinstance(device, str) and device and os.path.exists(device) else None
 
     def _update_banner(self):
-        if self._camera_path() is None:
+        if self.face_on() and self._camera_path() is None:
             self.banner.set_title("No camera is configured")
             self.banner.set_button_label("Choose Camera")
             self.banner.set_revealed(True)
@@ -766,7 +805,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
 
     @staticmethod
     def _faces_description(encryption):
-        text = f"Faces that can unlock the account “{USER}”. Stored as encrypted face templates, not photos."
+        text = f"Faces that can unlock “{USER}”. No photos are kept."
         return text + (" " + ENCRYPTION_TEXT[encryption] if encryption in ENCRYPTION_TEXT else "")
 
     def _ask_engine(self, args, key, callback):
@@ -818,19 +857,18 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.models_group.set_description(self._faces_description(faces["encryption"]))
 
         if state == "needs_reenrol":
-            row = Adw.ActionRow(title="Your face data needs to be added again",
-                                subtitle="It can't be used any more, for example because the recognition model "
-                                         "changed or this PC's security chip was reset")
+            row = Adw.ActionRow(title="Add your face again",
+                                subtitle="The saved face data no longer works (new model or TPM reset)")
             btn = Gtk.Button(label="Add", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
             btn.connect("clicked", self._on_add_clicked)
             row.add_suffix(btn)
             self._add_model_row(row)
         elif state == "error":
-            self._add_model_row(Adw.ActionRow(title="Face data could not be read",
+            self._add_model_row(Adw.ActionRow(title="Can't read face data",
                                               subtitle=GLib.markup_escape_text(faces["detail"])))
         elif state == "not_enrolled" or not faces["entries"]:
             self._add_model_row(Adw.ActionRow(title="No faces yet",
-                                              subtitle="Add one to start using face unlock"))
+                                              subtitle="Add one to use face unlock"))
         for number, face in enumerate(common.group_faces(faces["entries"], faces["names"]), 1):
             self._add_model_row(self._face_row(number, face))
         # Nothing to remove when nothing is enrolled
@@ -854,7 +892,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                             subtitle=f"{pictures} · added {self._when(face['created'])}")
         row.add_prefix(Gtk.Image(icon_name="avatar-default-symbolic"))
         improve = Gtk.Button(label="Improve", valign=Gtk.Align.CENTER,
-                             tooltip_text="Improve recognition: add more pictures of this face")
+                             tooltip_text="Add more pictures of this face")
         improve.connect("clicked", self._on_add_clicked, face["face"], label)
         row.add_suffix(improve)
         rename = Gtk.Button(icon_name="document-edit-symbolic", valign=Gtk.Align.CENTER,
@@ -879,7 +917,8 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.finger_rows = []
         self.reader, problem = fingerprint.Reader.find()
         self.fingers = []
-        finger_on = common.get(self.config, "fingerprint.enabled") is True
+        finger_on = (common.get(self.config, "fingerprint.enabled") is True
+                     and common.get(self.config, "disabled") is not True)
         if self.reader is None:
             self.finger_group.set_description(GLib.markup_escape_text(problem))
             self.finger_add_btn.set_visible(False)
@@ -888,17 +927,16 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.finger_add_btn.set_visible(True)
         self.finger_row.set_sensitive(True)
         self.finger_group.set_description(GLib.markup_escape_text(
-            f"Fingers that can unlock the account “{USER}” on the {self.reader.name}. Kept by fprintd, "
-            "so they are the same as in your desktop's fingerprint settings."))
+            f"Fingers that can unlock “{USER}”. Shared with your desktop's fingerprint settings."))
         try:
             self.fingers = self.reader.list_fingers(USER)
         except GLib.Error as e:
-            self._add_finger_row(Adw.ActionRow(title="Fingers could not be read",
+            self._add_finger_row(Adw.ActionRow(title="Can't read fingers",
                                                subtitle=GLib.markup_escape_text(fingerprint.error_text(e))))
             return
         if not self.fingers:
             self._add_finger_row(Adw.ActionRow(title="No fingers yet",
-                                               subtitle="Add one to unlock with your fingerprint"))
+                                               subtitle="Add one to use fingerprint unlock"))
         for finger in self.fingers:
             label = fingerprint.finger_label(finger)
             row = Adw.ActionRow(title=label)
@@ -914,14 +952,21 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         self.finger_group.add(row)
         self.finger_rows.append(row)
 
-    def _on_finger_toggled(self, row, _pspec):
+    def _on_method_toggled(self, row, _pspec, key, name):
+        """Face unlock or Fingerprint unlock switched. Turning one on also clears the old master
+        switch ("disabled"), which used to turn everything off."""
         if self._syncing:
             return
         on = row.get_active()
-        hint = "Fingerprint unlock turned on" if on else "Fingerprint unlock turned off"
-        if on and self.reader is not None and not self.fingers:
+        hint = f"{name} turned {'on' if on else 'off'}"
+        if on and key == "fingerprint.enabled" and self.reader is not None and not self.fingers:
             hint += ". Add a finger to use it"
-        self.run_helper(["set", f"fingerprint.enabled={'true' if on else 'false'}"], success=hint)
+        if on and key == "face.enabled" and not self.faces.get("entries"):
+            hint += ". Add your face to use it"
+        args = ["set", f"{key}={'true' if on else 'false'}"]
+        if on and common.get(self.config, "disabled") is True:
+            args.append("disabled=false")
+        self.run_helper(args, success=hint)
 
     def _on_add_finger_clicked(self, _btn):
         if self.reader is None:
@@ -931,8 +976,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
             return
         dialog = Adw.AlertDialog(
             heading="Add a Finger",
-            body="Choose the finger, then touch the reader with it again and again until it's done. "
-                 "fprintd asks for your password first.")
+            body="Pick a finger, then touch the reader until it's done. You'll be asked for your password first.")
         combo = Adw.ComboRow(title="Finger", model=Gtk.StringList.new([label for _n, label in choices]))
         box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
         box.append(combo)
@@ -950,7 +994,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         bar = Gtk.LevelBar(min_value=0, max_value=stages, mode=Gtk.LevelBarMode.DISCRETE,
                            width_request=240, halign=Gtk.Align.CENTER)
         dialog = Adw.AlertDialog(heading=f"Adding {label}",
-                                 body="Waiting for your password, then touch the reader…")
+                                 body="Enter your password, then touch the reader…")
         dialog.set_extra_child(bar)
         dialog.add_response("cancel", "Cancel")
         dialog.set_close_response("cancel")
@@ -965,11 +1009,11 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
             if error is None:
                 bar.set_value(stages)
                 dialog.set_heading("Finger Added")
-                dialog.set_body(f"Your {label.lower()} can now unlock the account."
+                dialog.set_body(f"{label} added."
                                 + ("" if common.get(self.config, "fingerprint.enabled") is True
-                                   else " Turn on “Unlock with a fingerprint too” to use it."))
+                                   else " Turn on Fingerprint unlock to use it."))
             else:
-                dialog.set_heading("Could Not Add the Finger")
+                dialog.set_heading("Couldn't Add Finger")
                 dialog.set_body(error)
             dialog.remove_response("cancel")
             dialog.add_response("close", "Close")
@@ -987,14 +1031,13 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
 
     def _on_remove_finger_clicked(self, _btn, finger, label):
         dialog = Adw.AlertDialog(heading=f"Remove {label}?",
-                                 body="This finger will no longer unlock the account, here or in your desktop's "
-                                      "fingerprint settings. fprintd asks for your password first.")
+                                 body="It will no longer unlock anything. You'll be asked for your password.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("remove", "Remove")
         dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
 
         def removed(error):
-            self.toast(f"{label} removed" if error is None else f"Could not remove the finger: {error}")
+            self.toast(f"{label} removed" if error is None else f"Couldn't remove finger: {error}")
             self._refresh_fingers()
         dialog.connect("response", lambda _d, r: r == "remove" and self.reader.remove(finger, removed))
         dialog.present(self)
@@ -1028,7 +1071,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
     def run_helper(self, args, success=None, on_line=None, on_done=None, refresh=True):
         """Stop the camera, run the helper, then restore state."""
         if self.helper.busy:
-            self.toast("Another action is still running")
+            self.toast("Wait for the current action to finish")
             GLib.idle_add(self.refresh)
             return False
         was_previewing = self.preview_toggle.get_active()
@@ -1051,13 +1094,6 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
 
         self.helper.run(args, on_line=on_line, on_done=done)
         return True
-
-    def _on_master_toggled(self, row, _pspec):
-        if self._syncing:
-            return
-        on = row.get_active()
-        self.run_helper(["set", f"disabled={'false' if on else 'true'}"],
-                        success="Face authentication " + ("enabled" if on else "disabled"))
 
     def _on_confirm_toggled(self, row, _pspec):
         if self._syncing:
@@ -1082,7 +1118,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                 self.toast("Face data converted")
             else:
                 detail = reply.get("detail") if isinstance(reply.get("detail"), str) else ""
-                self.toast("Could not convert face data" + (f": {detail}" if detail else ""))
+                self.toast("Couldn't convert face data" + (f": {detail}" if detail else ""))
 
         # The engine converts the stored face data; a plain config change would leave it behind
         self.run_helper(["set-encryption", "on" if row.get_active() else "off"], on_done=done)
@@ -1091,9 +1127,9 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         if self._syncing:
             return
         if row.get_active():
-            self.run_helper(["pam-enable", *services], success=f"Face unlock enabled for {row.get_title()}")
+            self.run_helper(["pam-enable", *services], success=f"Turned on for {row.get_title()}")
         else:
-            self.run_helper(["pam-disable", *services], success=f"Face unlock disabled for {row.get_title()}")
+            self.run_helper(["pam-disable", *services], success=f"Turned off for {row.get_title()}")
 
     @staticmethod
     def _name_entry(text=""):
@@ -1108,16 +1144,13 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         """Add a new face, or with FACE more pictures of that face (shown as LABEL)."""
         entry = None
         if face is None:
-            heading, running = "Add a Face", "Adding the Face"
-            body = ("Give it a name, then look straight into the camera. It takes 5 pictures one after "
-                    "another; turn your head a little between them. Use this for another person, or "
-                    "for yourself with a different look, such as with glasses.")
+            heading, running = "Add a Face", "Adding Face"
+            body = "Name it, then look at the camera. It takes 5 pictures; move your head a little between them."
         else:
             heading, running = f"Improve “{label}”", f"Improving “{label}”"
-            body = ("Look straight into the camera. It takes 5 more pictures of this face. It helps "
-                    "most in the conditions where unlocking fails, such as other lighting or an angle.")
+            body = "Look at the camera. It takes 5 more pictures. Do this where unlocking fails, such as in other light."
         if common.get(self.config, "backlight.enabled") is True:
-            body += " The colour camera takes pictures too, for unlocking when backlit."
+            body += " The colour camera takes pictures too."
         dialog = Adw.AlertDialog(heading=heading, body=body)
         if face is None:
             box, entry = self._name_entry()
@@ -1135,7 +1168,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                 args = ["enroll", name] if name else ["enroll"]
             else:
                 args = ["improve-face", face]
-            self._run_with_progress(running, "Look straight into the camera…", args,
+            self._run_with_progress(running, "Look at the camera…", args,
                                     lambda code, output: self._add_finished(code, output, label),
                                     self._add_progress)
         dialog.connect("response", response)
@@ -1160,24 +1193,25 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
         """Text for a "PROGRESS 3 5" line from the engine, or None for other lines."""
         words = line.split()
         if len(words) == 3 and words[0] == "PROGRESS" and words[1].isdigit() and words[2].isdigit():
-            return f"Picture {words[1]} of {words[2]}. Keep looking at the camera…"
+            return f"Picture {words[1]} of {words[2]}…"
         return None
 
     def _add_finished(self, code, output, label=None):
         lines = [l.strip() for l in output.splitlines() if l.strip()]
         done = next((l for l in reversed(lines) if l.startswith("OK")), None)
         if code == 0 and done:
-            count = done.split()[1] if len(done.split()) > 1 and done.split()[1].isdigit() else "The"
+            count = done.split()[1] if len(done.split()) > 1 and done.split()[1].isdigit() else None
+            added = f"Added {count} pictures" if count else "Pictures added"
             if label is not None:
-                return "Recognition Improved", f"{count} more pictures were added to “{label}”."
-            return "Face Added", f"{count} pictures of the face were added. You can now test recognition."
+                return "Face Improved", f"{added} to “{label}”."
+            return "Face Added", f"{added}. Press Test to try it."
         error = next((l for l in reversed(lines) if l.startswith("ERR")), None)
         reason = error[3:].strip() if error else (lines[-1] if lines else f"Error code {code}")
         known = TEST_RESULTS.get(reason)
-        return "Could Not Add Face", known[1] if known else reason
+        return "Couldn't Add Face", known[1] if known else reason
 
     def _on_test_clicked(self, _btn):
-        finger_on = common.get(self.config, "fingerprint.enabled") is True
+        face_on, finger_on = self.face_on(), self.finger_on()
 
         def finished(code, output):
             for line in reversed(output.strip().splitlines()):
@@ -1189,6 +1223,8 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                         break
                     if result == "ok" and reply.get("method") == "fingerprint":
                         return FINGER_OK
+                    if not face_on and result in FINGER_ONLY_RESULTS:
+                        return FINGER_ONLY_RESULTS[result]
                     finger = fingerprint.verify_result_text(reply.get("fingerprint")) if finger_on else None
                     if result not in ("ok", "no_finger") and finger and result in TEST_RESULTS:
                         title, text = TEST_RESULTS[result]
@@ -1196,20 +1232,19 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                     if (result in ("liveness_failed", "no_face")
                             and common.get(self.config, "backlight.enabled") is True
                             and not any(e["kind"] == "colour" for e in self.faces["entries"])):
-                        return ("No colour pictures yet",
-                                "Unlocking when backlit needs colour pictures of your face. Press "
-                                "Improve on your face to add them, then test again.")
+                        return ("No Colour Pictures",
+                                "Unlock when backlit needs colour pictures. Press Improve on your face, "
+                                "then test again.")
                     if result in TEST_RESULTS:
                         return TEST_RESULTS[result]
                     break
-            return "Test failed", f"Unexpected answer (exit code {code})\n{output.strip()}"
+            return "Test Failed", f"Unexpected answer (exit code {code})\n{output.strip()}"
         def retry(line):
             left = fingerprint.retry_line(line)
             return None if left is None else fingerprint.retry_text(left)
 
-        self._run_with_progress("Testing Recognition",
-                                "Look at the camera or touch the fingerprint reader…" if finger_on
-                                else "Look at the camera…", ["test"], finished, progress=retry)
+        self._run_with_progress("Testing", test_text(face_on, finger_on) + "…",
+                                ["test"], finished, progress=retry)
 
     def _run_with_progress(self, heading, body, args, describe, progress=None):
         spinner = Adw.Spinner(width_request=48, height_request=48)
@@ -1240,7 +1275,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
 
     def _on_remove_face_clicked(self, _btn, face, label):
         dialog = Adw.AlertDialog(heading=f"Remove “{label}”?",
-                                 body="All its pictures are removed. This face will no longer unlock the account.")
+                                 body="Its pictures are deleted and it will no longer unlock.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("remove", "Remove")
         dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1250,7 +1285,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
 
     def _on_clear_clicked(self, _btn):
         dialog = Adw.AlertDialog(heading="Remove All Faces?",
-                                 body="Face unlock will stop working for this account until you add your face again.")
+                                 body="Face unlock won't work until you add a face again.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("clear", "Remove All")
         dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1279,7 +1314,7 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
                 common.get(self.config, "camera") or "",
                 [(path, is_ir) for path, _title, _sub, is_ir in list_cameras()])
             if colour is None:
-                self.toast("No colour camera found for the backlight check")
+                self.toast("No colour camera found")
                 return
             changes["backlight.camera"] = colour
         self.run_helper(["set"] + [f"{k}={v}" for k, v in changes.items()], success="Settings saved")
@@ -1320,13 +1355,13 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
             self.dark_row.set_subtitle(GLib.markup_escape_text(error))
             return
         self.dark_bar.set_value(darkness)
-        self.dark_row.set_subtitle(f"≈{darkness:.0f}% dark (an estimate from lit pictures)")
+        self.dark_row.set_subtitle(f"About {darkness:.0f}%")
         if strobing is None:
             self.strobe_row.set_subtitle("Checking…")
         elif strobing:
-            self.strobe_row.set_subtitle("Yes. Lit and unlit pictures alternate, as the real-face check needs")
+            self.strobe_row.set_subtitle("Yes")
         else:
-            self.strobe_row.set_subtitle("No. Turn off the IR light check in Settings if this camera has no flashing IR light")
+            self.strobe_row.set_subtitle("No. Turn off the IR check in Settings")
 
     # ------------------------------------------------ misc
 
@@ -1338,10 +1373,9 @@ class LinuxHelloCameraWindow(Adw.ApplicationWindow):
             application_name="Linux Hello Camera", application_icon="camera-web",
             version=VERSION, developer_name="Linux Hello Camera contributors",
             website="https://github.com/ducvd89/linux-hello-camera",
-            comments="Face unlock for Linux with an IR camera, like Windows Hello.\n"
-                     "The face engine is based on biopass (MIT).\n\n"
-                     "Face recognition is more convenient than a password, not more secure. "
-                     "Keep a password set on your account.",
+            comments="Face and fingerprint unlock for Linux.\n"
+                     "Face engine based on biopass (MIT).\n\n"
+                     "More convenient than a password, not more secure. Keep a password on your account.",
             license_type=Gtk.License.MIT_X11)
         about.present(self)
 

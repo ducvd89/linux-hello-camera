@@ -68,6 +68,9 @@ DEFAULTS = {
         "enabled": False,
         "camera": "",
     },
+    "face": {
+        "enabled": True,
+    },
     "fingerprint": {
         "enabled": False,
         "timeout_ms": 8000,
@@ -312,19 +315,17 @@ def encryption_switch(status):
     {"sensitive": bool, "active": bool, "subtitle": str}."""
     if not status["tpm2"]:
         return {"sensitive": False, "active": False,
-                "subtitle": "This PC has no TPM 2.0 security chip, so face data is stored without "
-                            "encryption (as templates, never photos)"}
+                "subtitle": "No TPM 2.0 on this PC, so face data isn't encrypted"}
     active = status["effective"] in ("tpm-sb", "tpm")
     if not status["secure_boot"]:
-        note = "Secure Boot is off, so this is off by default. You can still turn it on."
+        note = "Secure Boot is off, so this is off by default"
         if active:
-            note = "Encrypted with the TPM only: Secure Boot is off on this PC."
+            note = "Encrypted with the TPM. Secure Boot is off"
         return {"sensitive": True, "active": active, "subtitle": note}
     if active:
-        note = ("Encrypted with the TPM and tied to Secure Boot. Changing Secure Boot keys means "
-                "adding your face again.")
+        note = "Encrypted with the TPM and Secure Boot. New Secure Boot keys mean adding your face again"
     else:
-        note = "Turn on to encrypt face data so it can only be opened on this PC"
+        note = "Encrypt face data so it only works on this PC"
     return {"sensitive": True, "active": active, "subtitle": note}
 
 

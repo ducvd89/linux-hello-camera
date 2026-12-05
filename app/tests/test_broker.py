@@ -64,6 +64,19 @@ class Start(unittest.TestCase):
         self.assertEqual(broker.start(), 0)
         self.desktop_mock.assert_called_once()
 
+    def test_face_unlock_off_and_no_finger_gets_nothing(self):
+        self.enrol()
+        self.config["face"]["enabled"] = False
+        broker.start()
+        self.desktop_mock.assert_not_called()
+
+    def test_face_unlock_off_with_finger_shows_the_dialog(self):
+        self.enrol()
+        self.config["face"]["enabled"] = False
+        self.config["fingerprint"]["enabled"] = True
+        broker.start()
+        self.desktop_mock.assert_called_once()
+
     def test_other_files_do_not_count(self):
         open(os.path.join(self.templates, "someone.txt"), "w").close()
         open(os.path.join(self.templates, "someone.cred.tmp"), "w").close()

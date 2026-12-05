@@ -194,6 +194,9 @@ json Engine::verify(const Request& request, bool is_auth, const Emit& emit,
   if (request.only == "finger") {
     face_off = "not_enrolled";
     face_off_detail = "finger only";
+  } else if (!config.face.enabled) {
+    face_off = "face_off";
+    face_off_detail = "face unlock is off";
   } else if (config.camera.empty()) {
     face_off = "camera_unavailable";
     face_off_detail = "no camera configured";

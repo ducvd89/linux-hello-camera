@@ -65,6 +65,11 @@ struct Config {
     std::string camera;  // the colour camera next to the IR one
   } backlight;
 
+  // The face can be switched off on its own, leaving the fingerprint (or nothing).
+  struct Face {
+    bool enabled = true;
+  } face;
+
   // Fingerprint through fprintd, checked at the same time as the face (DESIGN.md "Fingerprint").
   struct Fingerprint {
     bool enabled = false;

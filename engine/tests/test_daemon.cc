@@ -700,6 +700,29 @@ void testEngineFingerprint() {
     CHECK(opened == 1 && finger->calls == 1);  // the reader isn't asked
   }
   {
+    // Face unlock switched off: the camera isn't touched, the finger alone decides.
+    auto finger = std::make_shared<FakeFinger>(FingerResult::kMatch);
+    EngineFixture f(false, false,
+                    "camera: /dev/video2\nface:\n  enabled: false\n" + no_confirm + finger_on,
+                    std::chrono::milliseconds(200), finger);
+    f.enrol("alice", Storage::kNone);
+    int opened = 0;
+    f.opener = [&](const std::string&, bool, std::string& error) -> std::unique_ptr<FrameSource> {
+      ++opened;
+      error = "no camera here";
+      return nullptr;
+    };
+    const json r = f.call(R"({"cmd":"auth","username":"alice"})");
+    CHECK(result(r) == "ok" && r.value("method", "") == "fingerprint" && opened == 0);
+  }
+  {
+    // Both off: test says the face is off, auth leaves it to the password.
+    EngineFixture f(false, false, "camera: /dev/video2\nface:\n  enabled: false\n" + no_confirm);
+    f.enrol("alice", Storage::kNone);
+    CHECK(result(f.call(R"({"cmd":"test","username":"alice"})")) == "face_off");
+    CHECK(result(f.call(R"({"cmd":"auth","username":"alice"})")) == "ignore");
+  }
+  {
     // only finger with the fingerprint switched off: nothing to check, the password decides.
     auto finger = std::make_shared<FakeFinger>(FingerResult::kMatch);
     EngineFixture f(false, false, no_confirm, std::chrono::milliseconds(200), finger);
