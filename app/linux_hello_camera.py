@@ -25,7 +25,7 @@ import linux_hello_camera_common as common  # noqa: E402
 import linux_hello_camera_fingerprint as fingerprint  # noqa: E402
 
 APP_ID = "io.github.linux_hello_camera"
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 CONFIG_PATH = common.CONFIG_PATH
 ENGINE = common.ENGINE
 INSTALLED_HELPER = common.LIB_DIR + "/settings-helper"
