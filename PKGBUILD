@@ -1,6 +1,6 @@
 # Local package for Linux Hello Camera. Build with: makepkg -si   (or ./install.sh)
 pkgname=linux-hello-camera
-pkgver=0.11.0
+pkgver=0.11.1
 pkgrel=1
 pkgdesc="Face and fingerprint unlock for Linux, like Windows Hello"
 arch=('x86_64')
