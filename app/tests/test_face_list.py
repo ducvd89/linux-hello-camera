@@ -43,6 +43,12 @@ class States(unittest.TestCase):
         for text in (None, "", "garbage", "{broken", reply(result="busy"), reply(), "[1, 2]\n", "{}\n"):
             self.assertEqual(parse(text)["state"], "error", text)
 
+    def test_every_state_has_the_same_keys(self):
+        # The app reads all of them; an engine that doesn't start at all gives no output
+        keys = set(parse(reply(result="ok", entries=[])))
+        for text in (None, "", "garbage", reply(result="busy"), reply(result="not_enrolled")):
+            self.assertEqual(set(parse(text)), keys, text)
+
     def test_the_error_detail_is_kept(self):
         self.assertEqual(parse(reply(result="error", detail="daemon down"))["detail"], "daemon down")
 

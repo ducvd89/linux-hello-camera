@@ -194,7 +194,8 @@ def parse_face_list(text):
                 pass
             break
     if not isinstance(reply, dict):
-        return {"state": "error", "entries": [], "encryption": None, "detail": "No answer from the engine"}
+        return {"state": "error", "entries": [], "names": {}, "encryption": None,
+                "detail": "No answer from the engine"}
     result = reply.get("result")
     detail = reply.get("detail") if isinstance(reply.get("detail"), str) else ""
     if result == "ok":
